@@ -175,6 +175,26 @@ rrTextColor  = input.color(color.new(#2e2e2e, 0), '', group = grpRR, inline = 'r
 rrSlColor    = input.color(color.new(#f23645, 0), 'SL / TP text', group = grpRR, inline = 'rr4', active = rrShow and rrShowLabels)
 rrTpColor    = input.color(color.new(#2962ff, 0), '', group = grpRR, inline = 'rr4', active = rrShow and rrShowLabels)
 
+// [BPI DRAWS] Internal / HTF draws on liquidity, created when a C2 closure confirms
+grpDraws      = 'Draws (Internal / HTF)'
+drawsShow     = input.bool(true, 'Show Draws', group = grpDraws, tooltip = 'On each confirmed C2 closure, marks the nearest swing points in the trade direction: Internal = swings on the chart timeframe, HTF = swings on the paired higher timeframe (the HTF Candles timeframe). A line is removed when a wick reaches it and a small marker is left at the swing.')
+drawsIntShow  = input.bool(true, 'Internal', group = grpDraws, inline = 'dint')
+drawsIntN     = input.int(2, 'Count', minval = 1, maxval = 20, group = grpDraws, inline = 'dint')
+drawsIntText  = input.string('Internal Draw', 'Text', group = grpDraws, inline = 'dint')
+drawsHtfShow  = input.bool(true, 'HTF', group = grpDraws, inline = 'dhtf')
+drawsHtfN     = input.int(2, 'Count', minval = 1, maxval = 20, group = grpDraws, inline = 'dhtf')
+drawsHtfText  = input.string('HTF Draw', 'Text', group = grpDraws, inline = 'dhtf')
+drawsSwingLen = input.int(3, 'Swing Length', minval = 1, maxval = 20, group = grpDraws, tooltip = 'Bars on each side (chart bars for Internal, HTF bars for HTF) that confirm a swing high / low.')
+drawsIntColor = input.color(color.new(#000000, 0), 'Line Colour  Internal / HTF', group = grpDraws, inline = 'dcol')
+drawsHtfColor = input.color(color.new(#000000, 0), '', group = grpDraws, inline = 'dcol')
+drawsStyle    = input.string('Solid', 'Line Style / Width', options = ['Solid', 'Dashed', 'Dotted'], group = grpDraws, inline = 'dln')
+drawsWidth    = input.int(1, '', minval = 1, maxval = 5, group = grpDraws, inline = 'dln')
+drawsTextColor = input.color(color.new(#9e9e9e, 0), 'Text Colour / Size', group = grpDraws, inline = 'dtxt')
+drawsTextSize = input.string('Small', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpDraws, inline = 'dtxt')
+drawsHitShow  = input.bool(true, 'Marker when hit', group = grpDraws, inline = 'dhit', tooltip = 'When a wick reaches a draw, the line is removed and this text is left at the swing point.')
+drawsHitText  = input.string('', '', group = grpDraws, inline = 'dhit', tooltip = 'Leave empty to reuse the draw text (Internal Draw / HTF Draw).')
+drawsHitSize  = input.string('Tiny', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpDraws, inline = 'dhit')
+
 grpLiq       = 'Liquidity Levels (BSL/SSL)'
 showLiq      = input.bool(false, 'Show BSL/SSL', group = grpLiq)
 liqSwingLen  = input.int(5, 'Swing Length', minval = 1, group = grpLiq, tooltip = 'Bars on each side used to confirm a swing high/low')
@@ -435,6 +455,16 @@ type C2Setup
     array<line>  oldDashes  = na
     array<label> oldLbls    = na
 
+// [BPI DRAWS] one target level (line + text) created at a C2 closure
+type DrawLvl
+    line  ln
+    label lb
+    float px
+    int   bar
+    bool  isHigh
+    bool  isHtf
+    bool  hit = false
+
 type SetupRecord
     C2Setup setup
     int     creationBar
@@ -474,6 +504,17 @@ var PeriodState              state                = PeriodState.new()
 var C2Setup                  buySetup             = na
 var C2Setup                  sellSetup            = na
 var array<SetupRecord>       setupRecords         = array.new<SetupRecord>()
+// [BPI DRAWS] recent swing points (bounded) and the active draws
+var array<float>   drwIntHiPx  = array.new<float>()
+var array<int>     drwIntHiBar = array.new<int>()
+var array<float>   drwIntLoPx  = array.new<float>()
+var array<int>     drwIntLoBar = array.new<int>()
+var array<float>   drwHtfHiPx  = array.new<float>()
+var array<int>     drwHtfHiBar = array.new<int>()
+var array<float>   drwHtfLoPx  = array.new<float>()
+var array<int>     drwHtfLoBar = array.new<int>()
+var array<DrawLvl> drawLvls    = array.new<DrawLvl>()
+drwMaxSwings = 60
 // Persistent protected-swing dots: independent of any setup's lifespan
 var array<ICCisd>            icDots               = array.new<ICCisd>()
 var array<EarlyCisdRecord>   bullEarlyCisdRecords = array.new<EarlyCisdRecord>()
@@ -1709,6 +1750,16 @@ c2Buy         = currentL < prevL1 and currentC > prevL1
 c2Sell        = currentH > prevH1 and currentC < prevH1
 periodChanged = time(autoTf) != time(autoTf)[1]
 
+// [BPI DRAWS] swing points on the chart timeframe and on the paired HTF (request runs every bar; results are bounded)
+drwIntPh = ta.pivothigh(high, drawsSwingLen, drawsSwingLen)
+drwIntPl = ta.pivotlow(low, drawsSwingLen, drawsSwingLen)
+[drwHtfPh, drwHtfPl] = request.security(syminfo.tickerid, autoTf, [ta.pivothigh(high, drawsSwingLen, drawsSwingLen), ta.pivotlow(low, drawsSwingLen, drawsSwingLen)])
+if drawsShow
+    drwPush(drwIntHiPx, drwIntHiBar, drwIntPh, bar_index - drawsSwingLen)
+    drwPush(drwIntLoPx, drwIntLoBar, drwIntPl, bar_index - drawsSwingLen)
+    drwPush(drwHtfHiPx, drwHtfHiBar, drwHtfPh, bar_index)
+    drwPush(drwHtfLoPx, drwHtfLoBar, drwHtfPl, bar_index)
+
 // [C5-C6 PORT] stage = candle number being drawn (3 = C3, 4 = C4, 5 = C5, 6 = C6)
 drawPhase(bool isBull, int stage) =>
     mid   = (state.prevHigh + state.prevLow) / 2
@@ -1919,6 +1970,73 @@ method checkCisdConfirm(C2Setup s) =>
             confirmCisd(s, bar_index)
     s
 
+// [BPI DRAWS] -------------------------------------------------------------
+drwPush(array<float> pxs, array<int> bars, float px, int bar) =>
+    if not na(px) and (pxs.size() == 0 or pxs.last() != px)
+        pxs.push(px)
+        bars.push(bar)
+        if pxs.size() > drwMaxSwings
+            pxs.shift()
+            bars.shift()
+
+drawsClear() =>
+    for d in drawLvls
+        line.delete(d.ln)
+        label.delete(d.lb)
+    drawLvls.clear()
+
+// picks the n swings nearest to the current close in the trade direction and draws them
+drawsPick(array<float> pxs, array<int> bars, bool isHigh, int n, bool isHtf) =>
+    int m = pxs.size()
+    if m > 0
+        array<bool> used = array.new<bool>(m, false)
+        color lc = isHtf ? drawsHtfColor : drawsIntColor
+        string txt = isHtf ? drawsHtfText : drawsIntText
+        for k = 1 to n
+            int best = -1
+            float bestPx = na
+            for i = 0 to m - 1
+                if not used.get(i)
+                    float p = pxs.get(i)
+                    bool ok = isHigh ? p > close : p < close
+                    if ok and (na(bestPx) or (isHigh ? p < bestPx : p > bestPx))
+                        best := i
+                        bestPx := p
+            if best >= 0
+                used.set(best, true)
+                int b = bars.get(best)
+                line ln = line.new(b, bestPx, bar_index + 1, bestPx, xloc = xloc.bar_index, color = lc, style = lineStyleFromStr(drawsStyle), width = drawsWidth)
+                label lb = label.new(bar_index + 1, bestPx, txt, xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = drawsTextColor, size = textSize(drawsTextSize))
+                drawLvls.push(DrawLvl.new(ln, lb, bestPx, b, isHigh, isHtf))
+
+drawsOnC2(bool isBull) =>
+    drawsClear()
+    if drawsIntShow
+        drawsPick(isBull ? drwIntHiPx : drwIntLoPx, isBull ? drwIntHiBar : drwIntLoBar, isBull, drawsIntN, false)
+    if drawsHtfShow
+        drawsPick(isBull ? drwHtfHiPx : drwHtfLoPx, isBull ? drwHtfHiBar : drwHtfLoBar, isBull, drawsHtfN, true)
+
+// per bar: extend open draws; when a wick reaches one, drop the line and leave a marker at the swing
+drawsUpdate() =>
+    for d in drawLvls
+        if not d.hit
+            bool reached = d.isHigh ? high >= d.px : low <= d.px
+            if reached
+                d.hit := true
+                line.delete(d.ln)
+                if drawsHitShow
+                    string ht = drawsHitText == '' ? (d.isHtf ? drawsHtfText : drawsIntText) : drawsHitText
+                    label.set_xy(d.lb, d.bar, d.px)
+                    label.set_style(d.lb, d.isHigh ? label.style_label_down : label.style_label_up)
+                    label.set_text(d.lb, ht)
+                    label.set_size(d.lb, textSize(drawsHitSize))
+                else
+                    label.delete(d.lb)
+            else
+                line.set_x2(d.ln, bar_index + 1)
+                label.set_x(d.lb, bar_index + 1)
+// -------------------------------------------------------------------------
+
 processC2(bool trigger, bool allow, bool isBull, float extremePrice, int extremeBar, float sweepFromPrice, int sweepFromBar, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing, string c2Tag) =>
     C2Setup result = existing
     if trigger and allow and not na(extremePrice) and not na(extremeBar)
@@ -1941,6 +2059,8 @@ processC2(bool trigger, bool allow, bool isBull, float extremePrice, int extreme
                 carryC4Closed := existing.c4JustClosed
                 existing.c4JustClosed := false
         result := newSetup(isBull, extremePrice, lbl, cisdLevel, cisdIndex, cisdAlreadyConfirmed, cisdConfirmBar, extremeBar, c2Tag)
+        if drawsShow
+            drawsOnC2(isBull)
         if carryC4Closed
             result.c4JustClosed := true
     else if periodChanged and not na(existing) and not existing.dead
@@ -2147,6 +2267,10 @@ if c2SellTrigger and allowSell and bearReclaimed[1]
 
 buySetup  := processC2(c2BuyTrigger, allowBuy, true, state.prevLow, state.prevLowBar, state.prevPrevLow, state.prevPrevLowBar, bullLevelFixed[1], bullIndexFixed[1], bullReclaimed[1], bullReclaimBar[1], buySetup, c2TagText(pspHit, smtBuyHit))
 sellSetup := processC2(c2SellTrigger, allowSell, false, state.prevHigh, state.prevHighBar, state.prevPrevHigh, state.prevPrevHighBar, bearLevelFixed[1], bearIndexFixed[1], bearReclaimed[1], bearReclaimBar[1], sellSetup, c2TagText(pspHit, smtSellHit))
+if drawsShow
+    drawsUpdate()
+else if drawLvls.size() > 0
+    drawsClear()
 
 markTrigger(c2BuyTrigger, allowBuy, 2, true)
 markTrigger(c2SellTrigger, allowSell, 2, false)
