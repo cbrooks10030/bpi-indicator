@@ -1249,7 +1249,8 @@ manageExtraHTF(array<HtfCandle> candles, string tf, int maxCount) =>
     if na(tf)
         candles
     else
-        bool changed = time(tf) != time(tf)[1]
+        int  tfT     = time(tf)
+        bool changed = tfT != tfT[1]
         if changed
             candles.unshift(newHtfCandle())
             while candles.size() > maxCount
@@ -1726,11 +1727,12 @@ autoTf = switch modelType
 
 validTf = modelType == 'Auto' ? isAutoValidTf(tfMins(curTfCode())) : tfMins(curTfCode()) <= tfMins(ltfCode())
 
-[currentO, currentH, currentL, currentC, prevH1, prevL1] = request.security(syminfo.tickerid, autoTf, [open[0], high[0], low[0], close[0], high[1], low[1]], lookahead = barmerge.lookahead_on)
+// One request for everything the chart symbol needs on the HTF: model OHLC, PSP own candle ([1] = just-closed C2),
+// and the Draws pivots (confirmed closed HTF swings + their bar time). Fewer request.security calls = faster load.
+[currentO, currentH, currentL, currentC, prevH1, prevL1, pspOwnO, pspOwnC, drwHtfPh, drwHtfPl, drwHtfT] = request.security(syminfo.tickerid, autoTf, [open[0], high[0], low[0], close[0], high[1], low[1], open[1], close[1], ta.pivothigh(high, drawsSwingLen, drawsSwingLen)[1], ta.pivotlow(low, drawsSwingLen, drawsSwingLen)[1], time[drawsSwingLen + 1]], lookahead = barmerge.lookahead_on)
 
 // [PSP] previous completed HTF candle (open/close) on the chart symbol and on the correlated symbol.
 // lookahead_on with [1] is the non-repainting pattern: on the first bar of a new HTF period it returns the candle that just closed (C2).
-[pspOwnO, pspOwnC]   = request.security(syminfo.tickerid, autoTf, [open[1], close[1]], lookahead = barmerge.lookahead_on)
 [pspCorrO, pspCorrC] = request.security(showPsp ? pspSymbol : syminfo.tickerid, autoTf, [open[1], close[1]], lookahead = barmerge.lookahead_on)
 // Opposite candle colors (a doji on either side gives 0 and is ignored)
 pspHit = showPsp and not na(pspOwnO) and not na(pspCorrO) and (pspOwnC - pspOwnO) * (pspCorrC - pspCorrO) < 0
@@ -1748,7 +1750,8 @@ smtSellHit = smtReady and smtPairH1 <= smtPairH2
 
 c2Buy         = currentL < prevL1 and currentC > prevL1
 c2Sell        = currentH > prevH1 and currentC < prevH1
-periodChanged = time(autoTf) != time(autoTf)[1]
+htfPeriodT    = time(autoTf)
+periodChanged = htfPeriodT != htfPeriodT[1]
 
 // [BPI DRAWS] -------------------------------------------------------------
 drwPush(array<float> pxs, array<int> bars, float px, int bar) =>
@@ -1828,8 +1831,7 @@ drawsUpdate() =>
 // [BPI DRAWS] swing points on the chart timeframe and on the paired HTF (request runs every bar; results are bounded)
 drwIntPh = ta.pivothigh(high, drawsSwingLen, drawsSwingLen)
 drwIntPl = ta.pivotlow(low, drawsSwingLen, drawsSwingLen)
-// closed HTF bars only ([1] + lookahead_on = confirmed, non-repainting); x = time of the swing bar
-[drwHtfPh, drwHtfPl, drwHtfT] = request.security(syminfo.tickerid, autoTf, [ta.pivothigh(high, drawsSwingLen, drawsSwingLen)[1], ta.pivotlow(low, drawsSwingLen, drawsSwingLen)[1], time[drawsSwingLen + 1]], lookahead = barmerge.lookahead_on)
+// drwHtfPh / drwHtfPl / drwHtfT come from the shared HTF request above (closed HTF bars only: [1] + lookahead_on)
 if drawsShow
     drwPush(drwIntHiPx, drwIntHiBar, drwIntPh, time[drawsSwingLen])
     drwPush(drwIntLoPx, drwIntLoBar, drwIntPl, time[drawsSwingLen])
@@ -2847,10 +2849,10 @@ smt_name2 = smt_useSecondPair ? f_smt_pair_name(smt_pair2) : ""
 
 // No auto pair for this symbol -> SMT is skipped silently (table shows "SMT: n/a") instead of throwing an error
 smt_on   = show_smt and showLtfSmt and smt_pair1 != ""
-smt_sym1 = smt_pair1 != "" ? smt_pair1 : syminfo.tickerid
 
-// One tuple request per pair (request.security runs every bar regardless of the ternary, so fewer calls = faster load).
-[smt_p1HighRaw, smt_p1LowRaw] = request.security(smt_sym1, timeframe.period, [high, low])
+// same symbol / timeframe as the [HTF SMT] request above, so reuse it instead of a second request.security
+smt_p1HighRaw = smtHtfBarH
+smt_p1LowRaw  = smtHtfBarL
 [smt_p2HighRaw, smt_p2LowRaw] = request.security(smt_pair2, timeframe.period, [high, low])
 smt_p1High = smt_on ? smt_p1HighRaw : na
 smt_p1Low  = smt_on ? smt_p1LowRaw : na
