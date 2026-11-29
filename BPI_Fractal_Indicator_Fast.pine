@@ -460,7 +460,7 @@ type DrawLvl
     line  ln
     label lb
     float px
-    int   bar
+    int   bar          // bar time (xloc.bar_time)
     bool  isHigh
     bool  isHtf
     bool  hit = false
@@ -1753,12 +1753,18 @@ periodChanged = time(autoTf) != time(autoTf)[1]
 // [BPI DRAWS] swing points on the chart timeframe and on the paired HTF (request runs every bar; results are bounded)
 drwIntPh = ta.pivothigh(high, drawsSwingLen, drawsSwingLen)
 drwIntPl = ta.pivotlow(low, drawsSwingLen, drawsSwingLen)
-[drwHtfPh, drwHtfPl] = request.security(syminfo.tickerid, autoTf, [ta.pivothigh(high, drawsSwingLen, drawsSwingLen), ta.pivotlow(low, drawsSwingLen, drawsSwingLen)])
+// closed HTF bars only ([1] + lookahead_on = confirmed, non-repainting); x = time of the swing bar
+[drwHtfPh, drwHtfPl, drwHtfT] = request.security(syminfo.tickerid, autoTf, [ta.pivothigh(high, drawsSwingLen, drawsSwingLen)[1], ta.pivotlow(low, drawsSwingLen, drawsSwingLen)[1], time[drawsSwingLen + 1]], lookahead = barmerge.lookahead_on)
 if drawsShow
-    drwPush(drwIntHiPx, drwIntHiBar, drwIntPh, bar_index - drawsSwingLen)
-    drwPush(drwIntLoPx, drwIntLoBar, drwIntPl, bar_index - drawsSwingLen)
-    drwPush(drwHtfHiPx, drwHtfHiBar, drwHtfPh, bar_index)
-    drwPush(drwHtfLoPx, drwHtfLoBar, drwHtfPl, bar_index)
+    drwPush(drwIntHiPx, drwIntHiBar, drwIntPh, time[drawsSwingLen])
+    drwPush(drwIntLoPx, drwIntLoBar, drwIntPl, time[drawsSwingLen])
+    drwPush(drwHtfHiPx, drwHtfHiBar, drwHtfPh, drwHtfT)
+    drwPush(drwHtfLoPx, drwHtfLoBar, drwHtfPl, drwHtfT)
+    // a swing that price has traded through is no longer liquidity: drop it from the pool
+    drwPrune(drwIntHiPx, drwIntHiBar, true)
+    drwPrune(drwIntLoPx, drwIntLoBar, false)
+    drwPrune(drwHtfHiPx, drwHtfHiBar, true)
+    drwPrune(drwHtfLoPx, drwHtfLoBar, false)
 
 // [C5-C6 PORT] stage = candle number being drawn (3 = C3, 4 = C4, 5 = C5, 6 = C6)
 drawPhase(bool isBull, int stage) =>
@@ -1979,6 +1985,14 @@ drwPush(array<float> pxs, array<int> bars, float px, int bar) =>
             pxs.shift()
             bars.shift()
 
+drwPrune(array<float> pxs, array<int> bars, bool isHigh) =>
+    int i = pxs.size() - 1
+    while i >= 0
+        if isHigh ? high >= pxs.get(i) : low <= pxs.get(i)
+            pxs.remove(i)
+            bars.remove(i)
+        i -= 1
+
 drawsClear() =>
     for d in drawLvls
         line.delete(d.ln)
@@ -2005,8 +2019,8 @@ drawsPick(array<float> pxs, array<int> bars, bool isHigh, int n, bool isHtf) =>
             if best >= 0
                 used.set(best, true)
                 int b = bars.get(best)
-                line ln = line.new(b, bestPx, bar_index + 1, bestPx, xloc = xloc.bar_index, color = lc, style = lineStyleFromStr(drawsStyle), width = drawsWidth)
-                label lb = label.new(bar_index + 1, bestPx, txt, xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = drawsTextColor, size = textSize(drawsTextSize))
+                line ln = line.new(b, bestPx, time + 1, bestPx, xloc = xloc.bar_time, color = lc, style = lineStyleFromStr(drawsStyle), width = drawsWidth)
+                label lb = label.new(time + 1, bestPx, txt, xloc = xloc.bar_time, style = label.style_label_left, color = na, textcolor = drawsTextColor, size = textSize(drawsTextSize))
                 drawLvls.push(DrawLvl.new(ln, lb, bestPx, b, isHigh, isHtf))
 
 drawsOnC2(bool isBull) =>
@@ -2033,8 +2047,8 @@ drawsUpdate() =>
                 else
                     label.delete(d.lb)
             else
-                line.set_x2(d.ln, bar_index + 1)
-                label.set_x(d.lb, bar_index + 1)
+                line.set_x2(d.ln, time + 1)
+                label.set_x(d.lb, time + 1)
 // -------------------------------------------------------------------------
 
 processC2(bool trigger, bool allow, bool isBull, float extremePrice, int extremeBar, float sweepFromPrice, int sweepFromBar, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing, string c2Tag) =>
