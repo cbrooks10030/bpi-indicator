@@ -1750,6 +1750,81 @@ c2Buy         = currentL < prevL1 and currentC > prevL1
 c2Sell        = currentH > prevH1 and currentC < prevH1
 periodChanged = time(autoTf) != time(autoTf)[1]
 
+// [BPI DRAWS] -------------------------------------------------------------
+drwPush(array<float> pxs, array<int> bars, float px, int bar) =>
+    if not na(px) and (pxs.size() == 0 or pxs.last() != px)
+        pxs.push(px)
+        bars.push(bar)
+        if pxs.size() > drwMaxSwings
+            pxs.shift()
+            bars.shift()
+
+drwPrune(array<float> pxs, array<int> bars, bool isHigh) =>
+    int i = pxs.size() - 1
+    while i >= 0
+        if isHigh ? high >= pxs.get(i) : low <= pxs.get(i)
+            pxs.remove(i)
+            bars.remove(i)
+        i -= 1
+
+drawsClear() =>
+    for d in drawLvls
+        line.delete(d.ln)
+        label.delete(d.lb)
+    drawLvls.clear()
+
+// picks the n swings nearest to the current close in the trade direction and draws them
+drawsPick(array<float> pxs, array<int> bars, bool isHigh, int n, bool isHtf) =>
+    int m = pxs.size()
+    if m > 0
+        array<bool> used = array.new<bool>(m, false)
+        color lc = isHtf ? drawsHtfColor : drawsIntColor
+        string txt = isHtf ? drawsHtfText : drawsIntText
+        for k = 1 to n
+            int best = -1
+            float bestPx = na
+            for i = 0 to m - 1
+                if not used.get(i)
+                    float p = pxs.get(i)
+                    bool ok = isHigh ? p > close : p < close
+                    if ok and (na(bestPx) or (isHigh ? p < bestPx : p > bestPx))
+                        best := i
+                        bestPx := p
+            if best >= 0
+                used.set(best, true)
+                int b = bars.get(best)
+                line ln = line.new(b, bestPx, time + 1, bestPx, xloc = xloc.bar_time, color = lc, style = lineStyleFromStr(drawsStyle), width = drawsWidth)
+                label lb = label.new(time + 1, bestPx, txt, xloc = xloc.bar_time, style = label.style_label_left, color = na, textcolor = drawsTextColor, size = textSize(drawsTextSize))
+                drawLvls.push(DrawLvl.new(ln, lb, bestPx, b, isHigh, isHtf))
+
+drawsOnC2(bool isBull) =>
+    drawsClear()
+    if drawsIntShow
+        drawsPick(isBull ? drwIntHiPx : drwIntLoPx, isBull ? drwIntHiBar : drwIntLoBar, isBull, drawsIntN, false)
+    if drawsHtfShow
+        drawsPick(isBull ? drwHtfHiPx : drwHtfLoPx, isBull ? drwHtfHiBar : drwHtfLoBar, isBull, drawsHtfN, true)
+
+// per bar: extend open draws; when a wick reaches one, drop the line and leave a marker at the swing
+drawsUpdate() =>
+    for d in drawLvls
+        if not d.hit
+            bool reached = d.isHigh ? high >= d.px : low <= d.px
+            if reached
+                d.hit := true
+                line.delete(d.ln)
+                if drawsHitShow
+                    string ht = drawsHitText == '' ? (d.isHtf ? drawsHtfText : drawsIntText) : drawsHitText
+                    label.set_xy(d.lb, d.bar, d.px)
+                    label.set_style(d.lb, d.isHigh ? label.style_label_down : label.style_label_up)
+                    label.set_text(d.lb, ht)
+                    label.set_size(d.lb, textSize(drawsHitSize))
+                else
+                    label.delete(d.lb)
+            else
+                line.set_x2(d.ln, time + 1)
+                label.set_x(d.lb, time + 1)
+// -------------------------------------------------------------------------
+
 // [BPI DRAWS] swing points on the chart timeframe and on the paired HTF (request runs every bar; results are bounded)
 drwIntPh = ta.pivothigh(high, drawsSwingLen, drawsSwingLen)
 drwIntPl = ta.pivotlow(low, drawsSwingLen, drawsSwingLen)
@@ -1976,80 +2051,6 @@ method checkCisdConfirm(C2Setup s) =>
             confirmCisd(s, bar_index)
     s
 
-// [BPI DRAWS] -------------------------------------------------------------
-drwPush(array<float> pxs, array<int> bars, float px, int bar) =>
-    if not na(px) and (pxs.size() == 0 or pxs.last() != px)
-        pxs.push(px)
-        bars.push(bar)
-        if pxs.size() > drwMaxSwings
-            pxs.shift()
-            bars.shift()
-
-drwPrune(array<float> pxs, array<int> bars, bool isHigh) =>
-    int i = pxs.size() - 1
-    while i >= 0
-        if isHigh ? high >= pxs.get(i) : low <= pxs.get(i)
-            pxs.remove(i)
-            bars.remove(i)
-        i -= 1
-
-drawsClear() =>
-    for d in drawLvls
-        line.delete(d.ln)
-        label.delete(d.lb)
-    drawLvls.clear()
-
-// picks the n swings nearest to the current close in the trade direction and draws them
-drawsPick(array<float> pxs, array<int> bars, bool isHigh, int n, bool isHtf) =>
-    int m = pxs.size()
-    if m > 0
-        array<bool> used = array.new<bool>(m, false)
-        color lc = isHtf ? drawsHtfColor : drawsIntColor
-        string txt = isHtf ? drawsHtfText : drawsIntText
-        for k = 1 to n
-            int best = -1
-            float bestPx = na
-            for i = 0 to m - 1
-                if not used.get(i)
-                    float p = pxs.get(i)
-                    bool ok = isHigh ? p > close : p < close
-                    if ok and (na(bestPx) or (isHigh ? p < bestPx : p > bestPx))
-                        best := i
-                        bestPx := p
-            if best >= 0
-                used.set(best, true)
-                int b = bars.get(best)
-                line ln = line.new(b, bestPx, time + 1, bestPx, xloc = xloc.bar_time, color = lc, style = lineStyleFromStr(drawsStyle), width = drawsWidth)
-                label lb = label.new(time + 1, bestPx, txt, xloc = xloc.bar_time, style = label.style_label_left, color = na, textcolor = drawsTextColor, size = textSize(drawsTextSize))
-                drawLvls.push(DrawLvl.new(ln, lb, bestPx, b, isHigh, isHtf))
-
-drawsOnC2(bool isBull) =>
-    drawsClear()
-    if drawsIntShow
-        drawsPick(isBull ? drwIntHiPx : drwIntLoPx, isBull ? drwIntHiBar : drwIntLoBar, isBull, drawsIntN, false)
-    if drawsHtfShow
-        drawsPick(isBull ? drwHtfHiPx : drwHtfLoPx, isBull ? drwHtfHiBar : drwHtfLoBar, isBull, drawsHtfN, true)
-
-// per bar: extend open draws; when a wick reaches one, drop the line and leave a marker at the swing
-drawsUpdate() =>
-    for d in drawLvls
-        if not d.hit
-            bool reached = d.isHigh ? high >= d.px : low <= d.px
-            if reached
-                d.hit := true
-                line.delete(d.ln)
-                if drawsHitShow
-                    string ht = drawsHitText == '' ? (d.isHtf ? drawsHtfText : drawsIntText) : drawsHitText
-                    label.set_xy(d.lb, d.bar, d.px)
-                    label.set_style(d.lb, d.isHigh ? label.style_label_down : label.style_label_up)
-                    label.set_text(d.lb, ht)
-                    label.set_size(d.lb, textSize(drawsHitSize))
-                else
-                    label.delete(d.lb)
-            else
-                line.set_x2(d.ln, time + 1)
-                label.set_x(d.lb, time + 1)
-// -------------------------------------------------------------------------
 
 processC2(bool trigger, bool allow, bool isBull, float extremePrice, int extremeBar, float sweepFromPrice, int sweepFromBar, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing, string c2Tag) =>
     C2Setup result = existing
