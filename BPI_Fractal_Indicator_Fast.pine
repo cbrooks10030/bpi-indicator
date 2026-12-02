@@ -3523,6 +3523,19 @@ gk_pushCapped(box[] arr, box b, int cap) =>
         box.delete(arr.shift())
 
 gk_retire(box b, bool del) =>
+    // VI shading created with this FVG (same left bar) follows it: deleted or frozen together
+    if gk_viShadeArr.size() > 0
+        int lft = box.get_left(b)
+        for i = gk_viShadeArr.size() - 1 to 0
+            box sh = gk_viShadeArr.get(i)
+            if box.get_left(sh) == lft
+                gk_viShadeArr.remove(i)
+                if del
+                    box.delete(sh)
+                else
+                    box.set_right(sh, bar_index)
+                    box.set_extend(sh, extend.none)
+                    gk_pushCapped(gk_mitArr, sh, gk_maxMit)
     if del
         box.delete(b)
     else
