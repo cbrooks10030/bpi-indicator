@@ -106,12 +106,13 @@ hfShowCE        = input.bool(true, 'C.E. line', group = grpHtfFvg, inline = 'hfe
 hfCEColor       = input.color(color.new(#2e2e2e, 40), '', group = grpHtfFvg, inline = 'hfe')
 hfCEStyle       = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpHtfFvg, inline = 'hfe')
 hfCEWidth       = input.int(1, '', minval = 1, maxval = 4, group = grpHtfFvg, inline = 'hfe')
-hfHideFilled    = input.bool(true, 'Hide filled gaps', group = grpHtfFvg, tooltip = 'Remove a gap once a later HTF candle in the block has traded through it completely.')
+hfHideFilled    = input.bool(false, 'Hide filled gaps', group = grpHtfFvg, tooltip = 'Remove a gap once a later HTF candle in the block has traded through it completely.')
 viShow          = input.bool(true, 'Show Volume Imbalances', group = grpHtfFvg, tooltip = 'Gap between one HTF candle\'s close and the next candle\'s open (bodies do not overlap). Uses the same border, transparency, C.E. and hide-filled settings as the FVGs.')
 viBullColor     = input.color(color.new(#90caf9, 75), 'VI Bull / Bear fill', group = grpHtfFvg, inline = 'vic')
 viBearColor     = input.color(color.new(#ffcc80, 75), '', group = grpHtfFvg, inline = 'vic')
 viBullBorder    = input.color(color.new(#1565c0, 30), 'VI Bull / Bear border', group = grpHtfFvg, inline = 'vib')
 viBearBorder    = input.color(color.new(#e65100, 30), '', group = grpHtfFvg, inline = 'vib')
+hfMergeVI       = input.bool(true, 'Merge VI into FVG (ICT)', group = grpHtfFvg, tooltip = 'When the 3 candles that form an FVG also hold a volume imbalance (body gap between neighbouring candles), the FVG is extended to the far edge of that VI and drawn as ONE gap; the VI part keeps the VI fill colour so you can see why it was extended. The C.E. is the 50% of the combined zone. A VI outside an FVG formation still draws as a normal VI.')
 
 grpVisuals = 'Model Style'
 showLabels = input.bool(true, 'Labels?', group = grpVisuals, inline = 'lbl')
@@ -1109,16 +1110,55 @@ drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active)
         line.delete(l)
     lns.clear()
     int n = cs.size()
+    // viUsed[i] = the body gap between candle i+1 and candle i was absorbed into an FVG (ICT: FVG + VI = one FVG)
+    array<bool> viUsed = array.new<bool>(math.max(n, 1), false)
     if active and hfShow and n >= 3
         // i = middle candle; older = i + 1, newer = i - 1 (index 0 is the forming candle)
         for i = n - 2 to 1
             HtfCandle older = cs.get(i + 1)
+            HtfCandle mid   = cs.get(i)
             HtfCandle newer = cs.get(i - 1)
             bool bull = older.h < newer.l
             bool bear = older.l > newer.h
             if bull or bear
                 float top = bull ? newer.l : older.l
                 float bot = bull ? older.h : newer.h
+                // same-direction body gaps inside the same 3 candles extend the FVG to the VI's far edge
+                float viTop1 = na
+                float viBot1 = na
+                float viTop2 = na
+                float viBot2 = na
+                if hfMergeVI and viShow
+                    float oTop = math.max(older.o, older.c)
+                    float oBot = math.min(older.o, older.c)
+                    float mTop = math.max(mid.o, mid.c)
+                    float mBot = math.min(mid.o, mid.c)
+                    float nTop = math.max(newer.o, newer.c)
+                    float nBot = math.min(newer.o, newer.c)
+                    if bull
+                        if oTop < mBot              // VI older -> mid, below the FVG
+                            viTop1 := mBot
+                            viBot1 := oTop
+                            viUsed.set(i, true)
+                        if mTop < nBot              // VI mid -> newer, above the FVG
+                            viTop2 := nBot
+                            viBot2 := mTop
+                            viUsed.set(i - 1, true)
+                    else
+                        if oBot > mTop              // VI older -> mid, above the FVG
+                            viTop1 := oBot
+                            viBot1 := mTop
+                            viUsed.set(i, true)
+                        if mBot > nTop              // VI mid -> newer, below the FVG
+                            viTop2 := mBot
+                            viBot2 := nTop
+                            viUsed.set(i - 1, true)
+                    if not na(viTop1)
+                        top := math.max(top, viTop1)
+                        bot := math.min(bot, viBot1)
+                    if not na(viTop2)
+                        top := math.max(top, viTop2)
+                        bot := math.min(bot, viBot2)
                 bool filled = false
                 if hfHideFilled and i >= 2
                     for k = i - 2 to 0
@@ -1130,37 +1170,44 @@ drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active)
                     color fill = color.new(bull ? hfBullColor : hfBearColor, hfTransp)
                     color brd  = hfBorder ? (bull ? hfBullBorder : hfBearBorder) : na
                     bxs.push(box.new(older.midX, top, newer.midX, bot, border_color = brd, border_style = lineStyleFromStr(hfBorderStyle), border_width = hfBorderWidth, bgcolor = fill))
+                    // VI part of the merged gap keeps the VI colour (borderless, inside the FVG box)
+                    color viFill = color.new(bull ? viBullColor : viBearColor, hfTransp)
+                    if not na(viTop1)
+                        bxs.push(box.new(older.midX, viTop1, newer.midX, viBot1, border_color = na, bgcolor = viFill))
+                    if not na(viTop2)
+                        bxs.push(box.new(older.midX, viTop2, newer.midX, viBot2, border_color = na, bgcolor = viFill))
                     if hfShowCE
                         float ce = (top + bot) / 2
                         lns.push(line.new(older.midX, ce, newer.midX, ce, xloc = xloc.bar_index, color = hfCEColor, style = lineStyleFromStr(hfCEStyle), width = hfCEWidth))
     if active and viShow and n >= 2
         // volume imbalance: body of candle i+1 does not overlap body of candle i (close -> open gap)
         for i = n - 2 to 0
-            HtfCandle prev = cs.get(i + 1)
-            HtfCandle cur  = cs.get(i)
-            float prevTop = math.max(prev.o, prev.c)
-            float prevBot = math.min(prev.o, prev.c)
-            float curTop  = math.max(cur.o, cur.c)
-            float curBot  = math.min(cur.o, cur.c)
-            bool bull = prevTop < curBot
-            bool bear = prevBot > curTop
-            if bull or bear
-                float top = bull ? curBot : prevBot
-                float bot = bull ? prevTop : curTop
-                bool filled = false
-                if hfHideFilled and i >= 1
-                    for k = i - 1 to 0
-                        HtfCandle later = cs.get(k)
-                        if bull ? later.l <= bot : later.h >= top
-                            filled := true
-                            break
-                if not filled
-                    color fill = color.new(bull ? viBullColor : viBearColor, hfTransp)
-                    color brd  = hfBorder ? (bull ? viBullBorder : viBearBorder) : na
-                    bxs.push(box.new(prev.midX, top, cur.midX, bot, border_color = brd, border_style = lineStyleFromStr(hfBorderStyle), border_width = hfBorderWidth, bgcolor = fill))
-                    if hfShowCE
-                        float ce = (top + bot) / 2
-                        lns.push(line.new(prev.midX, ce, cur.midX, ce, xloc = xloc.bar_index, color = hfCEColor, style = lineStyleFromStr(hfCEStyle), width = hfCEWidth))
+            if not viUsed.get(i)
+                HtfCandle prev = cs.get(i + 1)
+                HtfCandle cur  = cs.get(i)
+                float prevTop = math.max(prev.o, prev.c)
+                float prevBot = math.min(prev.o, prev.c)
+                float curTop  = math.max(cur.o, cur.c)
+                float curBot  = math.min(cur.o, cur.c)
+                bool bull = prevTop < curBot
+                bool bear = prevBot > curTop
+                if bull or bear
+                    float top = bull ? curBot : prevBot
+                    float bot = bull ? prevTop : curTop
+                    bool filled = false
+                    if hfHideFilled and i >= 1
+                        for k = i - 1 to 0
+                            HtfCandle later = cs.get(k)
+                            if bull ? later.l <= bot : later.h >= top
+                                filled := true
+                                break
+                    if not filled
+                        color fill = color.new(bull ? viBullColor : viBearColor, hfTransp)
+                        color brd  = hfBorder ? (bull ? viBullBorder : viBearBorder) : na
+                        bxs.push(box.new(prev.midX, top, cur.midX, bot, border_color = brd, border_style = lineStyleFromStr(hfBorderStyle), border_width = hfBorderWidth, bgcolor = fill))
+                        if hfShowCE
+                            float ce = (top + bot) / 2
+                            lns.push(line.new(prev.midX, ce, cur.midX, ce, xloc = xloc.bar_index, color = hfCEColor, style = lineStyleFromStr(hfCEStyle), width = hfCEWidth))
 
 // [BPI] One extra HTF block (HTF 2/3/4/5, 4H, Daily): tags, candles, sweeps, EQ lines and the info label.
 // Returns the (re)used info label and the start column of the next block.
@@ -3446,6 +3493,9 @@ gk_fvgBullB = input.color(color.rgb(76, 175, 80, 80),  "FVG border: Bullish", gr
 gk_fvgBearB = input.color(color.rgb(255, 82, 82, 80),  "Bearish", group = gk_GRP, inline = "gk_4")
 gk_fvgBullF = input.color(color.rgb(76, 175, 80, 97),  "FVG box: Bullish", group = gk_GRP, inline = "gk_5")
 gk_fvgBearF = input.color(color.rgb(255, 82, 82, 97),  "Bearish", group = gk_GRP, inline = "gk_5")
+gk_mergeVI  = input.bool(true, "Merge VI into FVG (ICT)", group = gk_GRP, inline = "gk_8", tooltip = "If the 3 FVG candles also hold a volume imbalance (body gap between neighbouring candles), the FVG box is extended to the far edge of that VI and drawn as one gap; the VI part is shaded with the colours on this row.")
+gk_viBullF  = input.color(color.rgb(33, 150, 243, 90), "", group = gk_GRP, inline = "gk_8")
+gk_viBearF  = input.color(color.rgb(255, 152, 0, 90),  "", group = gk_GRP, inline = "gk_8")
 
 gk_showOB   = input.bool(false, "Show OB Boxes", group = gk_GRP, inline = "gk_2", tooltip = "Order Blocks are valid only if the candle forming the FVG closes away from the Order Block.")
 gk_delOB    = input.bool(true,  "Delete Mitigated OB", group = gk_GRP, inline = "gk_2")
@@ -3465,6 +3515,7 @@ var box[] gk_bearFvgArr = array.new<box>()
 var box[] gk_bullObArr  = array.new<box>()
 var box[] gk_bearObArr  = array.new<box>()
 var box[] gk_mitArr     = array.new<box>()
+var box[] gk_viShadeArr = array.new<box>()
 
 gk_pushCapped(box[] arr, box b, int cap) =>
     arr.push(b)
@@ -3490,11 +3541,39 @@ gk_mitigate(box[] arr, bool bull, bool del) =>
 
 gk_ext = gk_simple ? extend.none : extend.right
 
+// [BPI] ICT: a body gap (VI) inside the same 3 candles extends the FVG to the VI's far edge -> one gap
+gk_b2Top = math.max(open[2], close[2])
+gk_b2Bot = math.min(open[2], close[2])
+gk_b1Top = math.max(open[1], close[1])
+gk_b1Bot = math.min(open[1], close[1])
+gk_b0Top = math.max(open, close)
+gk_b0Bot = math.min(open, close)
+gk_viShade(float top, float bot, color clr) =>
+    gk_pushCapped(gk_viShadeArr, box.new(bar_index - 2, top, bar_index, bot, border_color = na, bgcolor = clr, extend = gk_ext), gk_maxActive)
+
 if gk_showFVG
     if gk_bullFVG
-        gk_pushCapped(gk_bullFvgArr, box.new(bar_index - 2, high[2], bar_index, low, border_color = gk_simple ? color.rgb(76, 175, 79, 50) : gk_fvgBullB, bgcolor = gk_fvgBullF, extend = gk_ext), gk_maxActive)
+        float fTop = low
+        float fBot = high[2]
+        if gk_mergeVI
+            if gk_b2Top < gk_b1Bot              // VI between candle 1 and 2: extend down
+                fBot := math.min(fBot, gk_b2Top)
+                gk_viShade(gk_b1Bot, gk_b2Top, gk_viBullF)
+            if gk_b1Top < gk_b0Bot              // VI between candle 2 and 3: extend up
+                fTop := math.max(fTop, gk_b0Bot)
+                gk_viShade(gk_b0Bot, gk_b1Top, gk_viBullF)
+        gk_pushCapped(gk_bullFvgArr, box.new(bar_index - 2, fTop, bar_index, fBot, border_color = gk_simple ? color.rgb(76, 175, 79, 50) : gk_fvgBullB, bgcolor = gk_fvgBullF, extend = gk_ext), gk_maxActive)
     if gk_bearFVG
-        gk_pushCapped(gk_bearFvgArr, box.new(bar_index - 2, low[2], bar_index, high, border_color = gk_simple ? color.rgb(255, 82, 82, 50) : gk_fvgBearB, bgcolor = gk_fvgBearF, extend = gk_ext), gk_maxActive)
+        float fTop = low[2]
+        float fBot = high
+        if gk_mergeVI
+            if gk_b2Bot > gk_b1Top              // VI between candle 1 and 2: extend up
+                fTop := math.max(fTop, gk_b2Bot)
+                gk_viShade(gk_b2Bot, gk_b1Top, gk_viBearF)
+            if gk_b1Bot > gk_b0Top              // VI between candle 2 and 3: extend down
+                fBot := math.min(fBot, gk_b0Top)
+                gk_viShade(gk_b1Bot, gk_b0Top, gk_viBearF)
+        gk_pushCapped(gk_bearFvgArr, box.new(bar_index - 2, fTop, bar_index, fBot, border_color = gk_simple ? color.rgb(255, 82, 82, 50) : gk_fvgBearB, bgcolor = gk_fvgBearF, extend = gk_ext), gk_maxActive)
     if not gk_simple
         gk_mitigate(gk_bullFvgArr, true,  gk_delFVG)
         gk_mitigate(gk_bearFvgArr, false, gk_delFVG)
