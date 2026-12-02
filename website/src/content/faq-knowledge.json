@@ -1,0 +1,57 @@
+{
+  "_note": "Knowledge base for the /api/faq assistant and the FAQ section. TODO: replace placeholder answers with final copy.",
+  "product": {
+    "name": "BPI Fractal Indicator",
+    "brand": "BPI Trades",
+    "platform": "TradingView (works on every plan, including the free plan)",
+    "built_for": "Traders who use the Fractal Model and the ATM model from ICT / smart money concepts",
+    "core_features": [
+      "Non-repainting structure: levels and labels are confirmed on candle close and do not shift afterwards",
+      "Higher-timeframe candles drawn beside the chart with C1-C4 stage labels",
+      "Change in State of Delivery (CISD) confirmation levels",
+      "Customizable alerts; every alert message names the ticker and timeframe",
+      "Free updates and new features for active subscribers"
+    ],
+    "pricing": {
+      "monthly": "$39 per month",
+      "quarterly": "$105 per quarter (saves $12 versus monthly)",
+      "yearly": "$315 per year (saves $153 versus monthly)"
+    },
+    "access": "After checkout you submit your TradingView username and the invite-only script is added to your account.",
+    "disclaimer": "Educational tool only. Not financial advice. Trading involves risk."
+  },
+  "faqs": [
+    {
+      "q": "Does the BPI Fractal Indicator repaint?",
+      "a": "No. Structure, stage labels and CISD levels are confirmed on candle close and stay where they were printed."
+    },
+    {
+      "q": "Do I need a paid TradingView plan?",
+      "a": "No. The indicator works on every TradingView plan, including the free plan."
+    },
+    {
+      "q": "Which markets and timeframes does it support?",
+      "a": "Any symbol TradingView charts — futures, forex, crypto, stocks and indices — on any timeframe. It is designed around intraday timeframes paired with higher-timeframe context."
+    },
+    {
+      "q": "How do alerts work?",
+      "a": "Create an alert on the indicator in TradingView and choose which events to be notified about. Each alert message includes the ticker and timeframe so you know exactly which chart triggered it."
+    },
+    {
+      "q": "How do I get access after I subscribe?",
+      "a": "After checkout you submit your TradingView username. Access to the invite-only script is granted to that account, usually within 24 hours."
+    },
+    {
+      "q": "Are updates included?",
+      "a": "Yes. Every update and new feature is included for as long as your subscription is active."
+    },
+    {
+      "q": "Can I cancel any time?",
+      "a": "Yes. You can cancel from your billing portal at any time; access continues until the end of the period you paid for."
+    },
+    {
+      "q": "Is this financial advice or a signal service?",
+      "a": "No. The BPI Fractal Indicator is an educational charting tool. It does not tell you what to trade, and trading involves risk."
+    }
+  ]
+}
