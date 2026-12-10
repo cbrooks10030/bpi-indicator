@@ -1173,7 +1173,7 @@ drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active,
                             filled := true
                             break
                 if not filled
-                    if timeframe.in_seconds(tf) >= 300
+                    if timeframe.in_seconds(tf) >= 300 and i >= 2   // gap already complete (3rd candle closed), so a tap is a revisit
                         ckFvgTop.push(top)
                         ckFvgBot.push(bot)
                         ckFvgBull.push(bull)
@@ -3688,12 +3688,11 @@ ckFvgTap(bool bull) =>
         if arr.size() > 0
             for i = arr.size() - 1 to 0
                 box b = arr.get(i)
-                if low <= box.get_top(b) and high >= box.get_bottom(b)
+                if box.get_left(b) < bar_index - 2 and low <= box.get_top(b) and high >= box.get_bottom(b)   // not the bar that formed it
                     r := ckTfLabel(timeframe.period)
                     break
     r
 
-ckInSess = not na(time(timeframe.period, sess2Time))
 var table ckTbl = na
 ckRow(int row, string item, string status, bool ok, color okColor) =>
     color c = ok ? okColor : ckMissColor
@@ -3706,8 +3705,8 @@ if barstate.islast and ckShow
     table.clear(ckTbl, 0, 0, 1, 13)
     // live setup: the most recent non-dead one
     C2Setup cs = na
-    bool buyLive  = not na(buySetup)  and not buySetup.dead
-    bool sellLive = not na(sellSetup) and not sellSetup.dead
+    bool buyLive  = not na(buySetup)  and not buySetup.dead  and buySetup.phase  > 0 and not buySetup.c4Invalid
+    bool sellLive = not na(sellSetup) and not sellSetup.dead and sellSetup.phase > 0 and not sellSetup.c4Invalid
     if buyLive and sellLive
         cs := nz(buySetup.c2BarIndex, 0) >= nz(sellSetup.c2BarIndex, 0) ? buySetup : sellSetup
     else if buyLive
@@ -3740,8 +3739,12 @@ if barstate.islast and ckShow
         bool smt   = have and str.contains(cs.c2Tag, 'SMT')
         bool icOk  = have and cs.icActive
         bool biasOk = have and biasFilter == (bull ? 'Bullish' : 'Bearish')
-        bool drwOk = have and drawLvls.size() > 0
-        bool sessOk = ckInSess
+        int drwOpen = 0
+        for d in drawLvls
+            if not d.hit
+                drwOpen += 1
+        bool drwOk = have and drwOpen > 0
+        bool sessOk = sess2In
         int conf = (psp ? 1 : 0) + (smt ? 1 : 0) + (icOk ? 1 : 0) + (biasOk ? 1 : 0) + (drwOk ? 1 : 0) + (sessOk ? 1 : 0)
         table.cell(ckTbl, 0, 6, 'Confluences', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_left)
         table.cell(ckTbl, 1, 6, str.tostring(conf) + '/6', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_right)
@@ -3749,7 +3752,7 @@ if barstate.islast and ckShow
         ckRow(8,  'C2 + SMT', smt ? 'yes' : '—', smt, sig)
         ckRow(9,  'IC-CISD active', icOk ? 'yes' : '—', icOk, sig)
         ckRow(10, 'Bias aligned', biasOk ? biasFilter : biasFilter, biasOk, sig)
-        ckRow(11, 'Draw targets set', drwOk ? str.tostring(drawLvls.size()) : '—', drwOk, sig)
+        ckRow(11, 'Draw targets open', drwOk ? str.tostring(drwOpen) : '—', drwOk, sig)
         ckRow(12, 'In ' + sess2Name + ' session', sessOk ? 'yes' : '—', sessOk, sig)
 else if not na(ckTbl)
     table.delete(ckTbl)
