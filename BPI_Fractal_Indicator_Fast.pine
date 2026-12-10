@@ -3644,6 +3644,7 @@ ckBgColor    = input.color(color.new(#ffffff, 35), 'Background / Text', group = 
 ckTextColor  = input.color(#000000, '', group = grpCk, inline = 'ckcol')
 ckHdrBg      = input.color(#d9d9d9, 'Heading box / Text', group = grpCk, inline = 'ckhdr', tooltip = 'Heading colour when there is no live setup; with a live setup the heading takes the bull / bear signal colour.')
 ckHdrText    = input.color(#000000, '', group = grpCk, inline = 'ckhdr')
+ckHdrLiveTx  = input.color(#ffffff, 'Heading text on live setup', group = grpCk, tooltip = 'Heading text colour once a live setup has 3+ checks (heading is filled with the signal colour).')
 ckBullColor  = input.color(#2e7d32, 'Bull / Bear signal', group = grpCk, inline = 'cksig')
 ckBearColor  = input.color(#c62828, '', group = grpCk, inline = 'cksig')
 ckMissColor  = input.color(#7a7a7a, 'Missing item / Done item text', group = grpCk, inline = 'ckmiss')
@@ -3735,7 +3736,7 @@ if barstate.islast and ckShow
     int pct  = done * 20
     string hdr = not have ? 'NO SETUP' : (done == 5 ? 'A+  ' + (bull ? 'LONG' : 'SHORT') : side + '  ' + str.tostring(pct) + '%')
     color hdrBg = not have ? ckHdrBg : color.new(sig, done == 5 ? 0 : done >= 3 ? 35 : 65)
-    color hdrTx = have and done >= 3 ? #ffffff : ckHdrText
+    color hdrTx = have and done >= 3 ? ckHdrLiveTx : ckHdrText
     table.cell(ckTbl, 0, 0, (have ? (bull ? '▲  ' : '▼  ') : '') + hdr, text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_left)
     table.cell(ckTbl, 1, 0, have ? str.tostring(done) + '/5' : '', text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_right)
     ckRow(1, 'C2 closure', c2Ok ? side : '—', c2Ok, sig)
