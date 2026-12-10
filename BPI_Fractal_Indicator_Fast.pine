@@ -3638,12 +3638,21 @@ grpCk        = 'Entry Checklist'
 ckShow       = input.bool(true, 'Show Entry Checklist', group = grpCk, tooltip = 'Panel that scores the current fractal setup: C2 closure, Candle 3 in progress, CISD, a 1H/4H/6H sweep and a tap into an HTF (5m+) FVG. All five = A+ setup. Confluence rows add extra context.')
 ckPosV       = input.string('Top', 'Position', options = ['Top', 'Middle', 'Bottom'], group = grpCk, inline = 'ckpos')
 ckPosH       = input.string('Right', '', options = ['Left', 'Center', 'Right'], group = grpCk, inline = 'ckpos')
-ckSizeStr    = input.string('Small', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpCk, inline = 'ckpos')
-ckBgColor    = input.color(color.new(#0b0f14, 70), 'Background / Text', group = grpCk, inline = 'ckcol')
-ckTextColor  = input.color(#e6e6e6, '', group = grpCk, inline = 'ckcol')
-ckBullColor  = input.color(#26a69a, 'Bull / Bear signal', group = grpCk, inline = 'cksig')
-ckBearColor  = input.color(#ef5350, '', group = grpCk, inline = 'cksig')
-ckMissColor  = input.color(#8a8f98, 'Missing item colour', group = grpCk)
+ckSizeStr    = input.string('Normal', 'Text size: rows / heading', options = ['Tiny', 'Small', 'Normal', 'Large', 'Huge'], group = grpCk, inline = 'cksz')
+ckHdrSizeStr = input.string('Normal', '', options = ['Tiny', 'Small', 'Normal', 'Large', 'Huge'], group = grpCk, inline = 'cksz')
+ckBgColor    = input.color(color.new(#ffffff, 35), 'Background / Text', group = grpCk, inline = 'ckcol')
+ckTextColor  = input.color(#000000, '', group = grpCk, inline = 'ckcol')
+ckHdrBg      = input.color(#d9d9d9, 'Heading box / Text', group = grpCk, inline = 'ckhdr', tooltip = 'Heading colour when there is no live setup; with a live setup the heading takes the bull / bear signal colour.')
+ckHdrText    = input.color(#000000, '', group = grpCk, inline = 'ckhdr')
+ckBullColor  = input.color(#2e7d32, 'Bull / Bear signal', group = grpCk, inline = 'cksig')
+ckBearColor  = input.color(#c62828, '', group = grpCk, inline = 'cksig')
+ckMissColor  = input.color(#7a7a7a, 'Missing item / Done item text', group = grpCk, inline = 'ckmiss')
+ckDoneColor  = input.color(#000000, '', group = grpCk, inline = 'ckmiss')
+ckFrameColor = input.color(#000000, 'Frame colour / width', group = grpCk, inline = 'ckfr')
+ckFrameWidth = input.int(1, '', minval = 0, maxval = 4, group = grpCk, inline = 'ckfr')
+ckBorderColor = input.color(#bdbdbd, 'Cell border colour / width', group = grpCk, inline = 'ckbd')
+ckBorderWidth = input.int(1, '', minval = 0, maxval = 4, group = grpCk, inline = 'ckbd')
+ckConfBg     = input.color(#ececec, 'Confluences heading box', group = grpCk)
 ckUse1H      = input.bool(true, '1H', group = grpCk, inline = 'cktf', tooltip = 'Timeframes watched for the sweep check (previous candle wick or last swing). Each enabled timeframe costs one data request, so turn off the ones you do not use.')
 ckUse4H      = input.bool(true, '4H', group = grpCk, inline = 'cktf')
 ckUse6H      = input.bool(false, '6H', group = grpCk, inline = 'cktf')
@@ -3695,13 +3704,13 @@ ckFvgTap(bool bull) =>
 
 var table ckTbl = na
 ckRow(int row, string item, string status, bool ok, color okColor) =>
-    color c = ok ? okColor : ckMissColor
+    color c = ok ? ckDoneColor : ckMissColor
     table.cell(ckTbl, 0, row, (ok ? '✔  ' : '○  ') + item, text_color = c, bgcolor = ckBgColor, text_size = textSize(ckSizeStr), text_halign = text.align_left)
-    table.cell(ckTbl, 1, row, status, text_color = c, bgcolor = ckBgColor, text_size = textSize(ckSizeStr), text_halign = text.align_right)
+    table.cell(ckTbl, 1, row, status, text_color = ok ? okColor : ckMissColor, bgcolor = ckBgColor, text_size = textSize(ckSizeStr), text_halign = text.align_right)
 
 if barstate.islast and ckShow
     if na(ckTbl)
-        ckTbl := table.new(tablePosition(ckPosV, ckPosH), 2, 14, bgcolor = ckBgColor, frame_color = color.new(ckTextColor, 70), frame_width = 1, border_color = color.new(ckTextColor, 85), border_width = 1)
+        ckTbl := table.new(tablePosition(ckPosV, ckPosH), 2, 14, bgcolor = ckBgColor, frame_color = ckFrameColor, frame_width = ckFrameWidth, border_color = ckBorderColor, border_width = ckBorderWidth)
     table.clear(ckTbl, 0, 0, 1, 13)
     // live setup: the most recent non-dead one
     C2Setup cs = na
@@ -3725,10 +3734,10 @@ if barstate.islast and ckShow
     int done = (c2Ok ? 1 : 0) + (c3Ok ? 1 : 0) + (cisdOk ? 1 : 0) + (swTf != '' ? 1 : 0) + (fvgTf != '' ? 1 : 0)
     int pct  = done * 20
     string hdr = not have ? 'NO SETUP' : (done == 5 ? 'A+  ' + (bull ? 'LONG' : 'SHORT') : side + '  ' + str.tostring(pct) + '%')
-    color hdrBg = not have ? ckBgColor : color.new(sig, done == 5 ? 10 : done >= 3 ? 45 : 70)
-    color hdrTx = have ? (done >= 3 ? #ffffff : sig) : ckMissColor
-    table.cell(ckTbl, 0, 0, (have ? (bull ? '▲  ' : '▼  ') : '') + hdr, text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckSizeStr), text_halign = text.align_left)
-    table.cell(ckTbl, 1, 0, have ? str.tostring(done) + '/5' : '', text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckSizeStr), text_halign = text.align_right)
+    color hdrBg = not have ? ckHdrBg : color.new(sig, done == 5 ? 0 : done >= 3 ? 35 : 65)
+    color hdrTx = have and done >= 3 ? #ffffff : ckHdrText
+    table.cell(ckTbl, 0, 0, (have ? (bull ? '▲  ' : '▼  ') : '') + hdr, text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_left)
+    table.cell(ckTbl, 1, 0, have ? str.tostring(done) + '/5' : '', text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_right)
     ckRow(1, 'C2 closure', c2Ok ? side : '—', c2Ok, sig)
     ckRow(2, 'Candle 3 in progress', have ? (c3Ok ? 'C3' : 'C' + str.tostring(cs.stage)) : '—', c3Ok, sig)
     ckRow(3, 'CISD confirmed', cisdOk ? 'yes' : '—', cisdOk, sig)
@@ -3746,8 +3755,8 @@ if barstate.islast and ckShow
         bool drwOk = have and drwOpen > 0
         bool sessOk = sess2In
         int conf = (psp ? 1 : 0) + (smt ? 1 : 0) + (icOk ? 1 : 0) + (biasOk ? 1 : 0) + (drwOk ? 1 : 0) + (sessOk ? 1 : 0)
-        table.cell(ckTbl, 0, 6, 'Confluences', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_left)
-        table.cell(ckTbl, 1, 6, str.tostring(conf) + '/6', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_right)
+        table.cell(ckTbl, 0, 6, 'Confluences', text_color = ckTextColor, bgcolor = ckConfBg, text_size = textSize(ckSizeStr), text_halign = text.align_left)
+        table.cell(ckTbl, 1, 6, str.tostring(conf) + '/6', text_color = ckTextColor, bgcolor = ckConfBg, text_size = textSize(ckSizeStr), text_halign = text.align_right)
         ckRow(7,  'C2 + PSP', psp ? 'yes' : '—', psp, sig)
         ckRow(8,  'C2 + SMT', smt ? 'yes' : '—', smt, sig)
         ckRow(9,  'IC-CISD active', icOk ? 'yes' : '—', icOk, sig)
