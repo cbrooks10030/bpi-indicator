@@ -397,6 +397,7 @@ type C2Setup
     bool  dead      = false
     label c2Lbl
     int   c2BarIndex    = na
+    string c2Tag    = ''
     box   c3Box     = na
     line  c3Dash    = na
     label c3Lbl     = na
@@ -483,6 +484,11 @@ var array<HtfCandle>        htfDailyCandles      = array.new<HtfCandle>()
 var array<HtfCandle>        htf4Candles          = array.new<HtfCandle>()
 var array<HtfCandle>        htf5Candles          = array.new<HtfCandle>()
 // [BPI] HTF-block FVG drawings, one pair of arrays per block (rebuilt on the last bar)
+// [BPI CHECKLIST] HTF FVG zones drawn this bar (rebuilt with the strips on the last bar; used for the 'HTF FVG tap' check)
+var array<float>  ckFvgTop  = array.new<float>()
+var array<float>  ckFvgBot  = array.new<float>()
+var array<bool>   ckFvgBull = array.new<bool>()
+var array<string> ckFvgTf   = array.new<string>()
 var array<box>  hfBoxes1  = array.new<box>()
 var array<line> hfLines1  = array.new<line>()
 var array<box>  hfBoxes2  = array.new<box>()
@@ -1102,7 +1108,7 @@ method draw(HtfCandle c, int leftBar, string tf = "") =>
 
 // [BPI] FVGs between the preview candles of one HTF block. Drawings are rebuilt from scratch each call
 // (bounded by the block's candle count), so nothing accumulates. Boxes span candle 1 -> candle 3 wick.
-drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active) =>
+drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active, string tf) =>
     for b in bxs
         box.delete(b)
     bxs.clear()
@@ -1167,6 +1173,11 @@ drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active)
                             filled := true
                             break
                 if not filled
+                    if timeframe.in_seconds(tf) >= 300
+                        ckFvgTop.push(top)
+                        ckFvgBot.push(bot)
+                        ckFvgBull.push(bull)
+                        ckFvgTf.push(tf)
                     color fill = color.new(bull ? hfBullColor : hfBearColor, hfTransp)
                     color brd  = hfBorder ? (bull ? hfBullBorder : hfBearBorder) : na
                     bxs.push(box.new(older.midX, top, newer.midX, bot, border_color = brd, border_style = lineStyleFromStr(hfBorderStyle), border_width = hfBorderWidth, bgcolor = fill))
@@ -1221,7 +1232,7 @@ drawExtraBlock(array<HtfCandle> cs, string tf, bool show, label infoLbl, int sta
             cs.get(i).draw(bar_index + start + candleSpacing * (n - 1 - i), tf)
         drawExtraSweeps(cs)
         extendExtraEq(cs)
-        drawBlockFvgs(cs, fvgBxs, fvgLns, hfShow or viShow)
+        drawBlockFvgs(cs, fvgBxs, fvgLns, hfShow or viShow, tf)
         float hi = extraInfoY(cs)
         int center = bar_index + start + int(candleSpacing * (n - 1) / 2)
         string txt = tfLabel(tf)
@@ -1236,7 +1247,7 @@ drawExtraBlock(array<HtfCandle> cs, string tf, bool show, label infoLbl, int sta
             label.set_textcolor(lbl, htfInfoColor)
         next := start + (n - 1) * candleSpacing + 2 + blockGap * candleSpacing
     else
-        drawBlockFvgs(cs, fvgBxs, fvgLns, false)
+        drawBlockFvgs(cs, fvgBxs, fvgLns, false, tf)
         if not na(lbl)
             label.delete(lbl)
             lbl := na
@@ -1907,6 +1918,7 @@ drawPhase(bool isBull, int stage) =>
 newSetup(bool isBull, float extreme, label c2Lbl, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, int c2BarIndex, string c2Tag) =>
     s = C2Setup.new(isBull, extreme, 1, false, c2Lbl)
     s.c2BarIndex := c2BarIndex
+    s.c2Tag      := c2Tag
     // [C5-C6 PORT]
     s.oldBoxes   := array.new<box>()
     s.oldDashes  := array.new<line>()
@@ -2659,11 +2671,15 @@ processSession(sess2, sess2In, sess2Start, showSess2 and klShow, sess2Name, sess
 
 //#region [PLOT]
 
+ckFvgTop.clear()
+ckFvgBot.clear()
+ckFvgBull.clear()
+ckFvgTf.clear()
 if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 0 and not hideHtf
     n = htfCandles.size()
     for i = n - 1 to 0
         htfCandles.get(i).draw(bar_index + candleOffset + candleSpacing * (n - 1 - i), autoTf)
-    drawBlockFvgs(htfCandles, hfBoxes1, hfLines1, hfShow or viShow)
+    drawBlockFvgs(htfCandles, hfBoxes1, hfLines1, hfShow or viShow, autoTf)
     if showHtfOpen and not na(htfOpenBar)
         curOpenX2 = box.get_right(htfCandles.first().body)
         if na(htfOpenLn)
@@ -3615,4 +3631,127 @@ alertcondition(gk_bearOB2 or gk_bearOB3 or gk_bearOB4, "GK Bearish OB", "Bearish
 alertcondition(gk_bullFVG, "GK Bullish FVG", "Bullish FVG")
 alertcondition(gk_bearFVG, "GK Bearish FVG", "Bearish FVG")
 alertcondition(gk_bullFVG or gk_bearFVG, "GK All FVG", "All FVG")
+//#endregion
+
+//#region [BPI CHECKLIST] Entry checklist panel: scores the live fractal setup against the entry criteria
+grpCk        = 'Entry Checklist'
+ckShow       = input.bool(true, 'Show Entry Checklist', group = grpCk, tooltip = 'Panel that scores the current fractal setup: C2 closure, Candle 3 in progress, CISD, a 1H/4H/6H sweep and a tap into an HTF (5m+) FVG. All five = A+ setup. Confluence rows add extra context.')
+ckPosV       = input.string('Top', 'Position', options = ['Top', 'Middle', 'Bottom'], group = grpCk, inline = 'ckpos')
+ckPosH       = input.string('Right', '', options = ['Left', 'Center', 'Right'], group = grpCk, inline = 'ckpos')
+ckSizeStr    = input.string('Small', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpCk, inline = 'ckpos')
+ckBgColor    = input.color(color.new(#0b0f14, 70), 'Background / Text', group = grpCk, inline = 'ckcol')
+ckTextColor  = input.color(#e6e6e6, '', group = grpCk, inline = 'ckcol')
+ckBullColor  = input.color(#26a69a, 'Bull / Bear signal', group = grpCk, inline = 'cksig')
+ckBearColor  = input.color(#ef5350, '', group = grpCk, inline = 'cksig')
+ckMissColor  = input.color(#8a8f98, 'Missing item colour', group = grpCk)
+ckUse1H      = input.bool(true, '1H', group = grpCk, inline = 'cktf', tooltip = 'Timeframes watched for the sweep check (previous candle wick or last swing). Each enabled timeframe costs one data request, so turn off the ones you do not use.')
+ckUse4H      = input.bool(true, '4H', group = grpCk, inline = 'cktf')
+ckUse6H      = input.bool(false, '6H', group = grpCk, inline = 'cktf')
+ckSwingLen   = input.int(3, 'Swing length', minval = 1, maxval = 10, group = grpCk, inline = 'cktf')
+ckShowConf   = input.bool(true, 'Show confluences', group = grpCk, tooltip = 'Extra rows: PSP / SMT on the C2, IC-CISD, bias alignment, active Draws targets and session time.')
+
+// one request per watched timeframe: previous candle H/L, current candle H/L, last confirmed swing H/L
+ckReq(bool use, string tf) =>
+    request.security(syminfo.tickerid, use ? tf : timeframe.period, [high[1], low[1], high, low, ta.valuewhen(not na(ta.pivothigh(high, ckSwingLen, ckSwingLen)), high[ckSwingLen], 0), ta.valuewhen(not na(ta.pivotlow(low, ckSwingLen, ckSwingLen)), low[ckSwingLen], 0)], lookahead = barmerge.lookahead_on)
+[ck1pH, ck1pL, ck1cH, ck1cL, ck1sH, ck1sL] = ckReq(ckShow and ckUse1H, '60')
+[ck4pH, ck4pL, ck4cH, ck4cL, ck4sH, ck4sL] = ckReq(ckShow and ckUse4H, '240')
+[ck6pH, ck6pL, ck6cH, ck6cL, ck6sH, ck6sL] = ckReq(ckShow and ckUse6H, '360')
+
+ckSwept(bool bull, float pH, float pL, float cH, float cL, float sH, float sL) =>
+    bull ? (cL < pL or (not na(sL) and cL < sL)) : (cH > pH or (not na(sH) and cH > sH))
+
+// which watched HTF is sweeping in the trade direction ('' = none)
+ckSweepTf(bool bull) =>
+    string r = ''
+    if ckUse1H and ckSwept(bull, ck1pH, ck1pL, ck1cH, ck1cL, ck1sH, ck1sL)
+        r := '1H'
+    else if ckUse4H and ckSwept(bull, ck4pH, ck4pL, ck4cH, ck4cL, ck4sH, ck4sL)
+        r := '4H'
+    else if ckUse6H and ckSwept(bull, ck6pH, ck6pL, ck6cH, ck6cL, ck6sH, ck6sL)
+        r := '6H'
+    r
+
+ckTfLabel(string tf) =>
+    int sec = timeframe.in_seconds(tf)
+    sec >= 2592000 ? str.tostring(sec / 2592000) + 'M' : sec >= 604800 ? str.tostring(sec / 604800) + 'W' : sec >= 86400 ? str.tostring(sec / 86400) + 'D' : sec >= 3600 ? str.tostring(sec / 3600) + 'H' : str.tostring(sec / 60) + 'm'
+
+// FVG (5m and above) that the current bar is tapping in the trade direction: HTF strip FVGs + main-chart (GK) FVGs
+ckFvgTap(bool bull) =>
+    string r = ''
+    if ckFvgTop.size() > 0
+        for i = 0 to ckFvgTop.size() - 1
+            if ckFvgBull.get(i) == bull and low <= ckFvgTop.get(i) and high >= ckFvgBot.get(i)
+                r := ckTfLabel(ckFvgTf.get(i))
+                break
+    if r == '' and gk_showFVG and timeframe.in_seconds(timeframe.period) >= 300
+        array<box> arr = bull ? gk_bullFvgArr : gk_bearFvgArr
+        if arr.size() > 0
+            for i = arr.size() - 1 to 0
+                box b = arr.get(i)
+                if low <= box.get_top(b) and high >= box.get_bottom(b)
+                    r := ckTfLabel(timeframe.period)
+                    break
+    r
+
+ckInSess = not na(time(timeframe.period, sess2Time))
+var table ckTbl = na
+ckRow(int row, string item, string status, bool ok, color okColor) =>
+    color c = ok ? okColor : ckMissColor
+    table.cell(ckTbl, 0, row, (ok ? '✔  ' : '○  ') + item, text_color = c, bgcolor = ckBgColor, text_size = textSize(ckSizeStr), text_halign = text.align_left)
+    table.cell(ckTbl, 1, row, status, text_color = c, bgcolor = ckBgColor, text_size = textSize(ckSizeStr), text_halign = text.align_right)
+
+if barstate.islast and ckShow
+    if na(ckTbl)
+        ckTbl := table.new(tablePosition(ckPosV, ckPosH), 2, 14, bgcolor = ckBgColor, frame_color = color.new(ckTextColor, 70), frame_width = 1, border_color = color.new(ckTextColor, 85), border_width = 1)
+    table.clear(ckTbl, 0, 0, 1, 13)
+    // live setup: the most recent non-dead one
+    C2Setup cs = na
+    bool buyLive  = not na(buySetup)  and not buySetup.dead
+    bool sellLive = not na(sellSetup) and not sellSetup.dead
+    if buyLive and sellLive
+        cs := nz(buySetup.c2BarIndex, 0) >= nz(sellSetup.c2BarIndex, 0) ? buySetup : sellSetup
+    else if buyLive
+        cs := buySetup
+    else if sellLive
+        cs := sellSetup
+    bool   have  = not na(cs)
+    bool   bull  = have ? cs.isBull : true
+    color  sig   = bull ? ckBullColor : ckBearColor
+    string side  = bull ? 'BULLISH' : 'BEARISH'
+    bool   c2Ok  = have
+    bool   c3Ok  = have and cs.phase == 1
+    bool   cisdOk = have and cs.cisdConfirmed
+    string swTf  = have ? ckSweepTf(bull) : ''
+    string fvgTf = have ? ckFvgTap(bull) : ''
+    int done = (c2Ok ? 1 : 0) + (c3Ok ? 1 : 0) + (cisdOk ? 1 : 0) + (swTf != '' ? 1 : 0) + (fvgTf != '' ? 1 : 0)
+    int pct  = done * 20
+    string hdr = not have ? 'NO SETUP' : (done == 5 ? 'A+  ' + (bull ? 'LONG' : 'SHORT') : side + '  ' + str.tostring(pct) + '%')
+    color hdrBg = not have ? ckBgColor : color.new(sig, done == 5 ? 10 : done >= 3 ? 45 : 70)
+    color hdrTx = have ? (done >= 3 ? #ffffff : sig) : ckMissColor
+    table.cell(ckTbl, 0, 0, (have ? (bull ? '▲  ' : '▼  ') : '') + hdr, text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckSizeStr), text_halign = text.align_left)
+    table.cell(ckTbl, 1, 0, have ? str.tostring(done) + '/5' : '', text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckSizeStr), text_halign = text.align_right)
+    ckRow(1, 'C2 closure', c2Ok ? side : '—', c2Ok, sig)
+    ckRow(2, 'Candle 3 in progress', have ? (c3Ok ? 'C3' : 'C' + str.tostring(cs.stage)) : '—', c3Ok, sig)
+    ckRow(3, 'CISD confirmed', cisdOk ? 'yes' : '—', cisdOk, sig)
+    ckRow(4, 'HTF sweep (1H/4H/6H)', swTf != '' ? swTf : '—', swTf != '', sig)
+    ckRow(5, 'HTF FVG tap (5m+)', fvgTf != '' ? fvgTf : '—', fvgTf != '', sig)
+    if ckShowConf
+        bool psp   = have and str.contains(cs.c2Tag, 'PSP')
+        bool smt   = have and str.contains(cs.c2Tag, 'SMT')
+        bool icOk  = have and cs.icActive
+        bool biasOk = have and biasFilter == (bull ? 'Bullish' : 'Bearish')
+        bool drwOk = have and drawLvls.size() > 0
+        bool sessOk = ckInSess
+        int conf = (psp ? 1 : 0) + (smt ? 1 : 0) + (icOk ? 1 : 0) + (biasOk ? 1 : 0) + (drwOk ? 1 : 0) + (sessOk ? 1 : 0)
+        table.cell(ckTbl, 0, 6, 'Confluences', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_left)
+        table.cell(ckTbl, 1, 6, str.tostring(conf) + '/6', text_color = ckTextColor, bgcolor = color.new(ckTextColor, 88), text_size = textSize(ckSizeStr), text_halign = text.align_right)
+        ckRow(7,  'C2 + PSP', psp ? 'yes' : '—', psp, sig)
+        ckRow(8,  'C2 + SMT', smt ? 'yes' : '—', smt, sig)
+        ckRow(9,  'IC-CISD active', icOk ? 'yes' : '—', icOk, sig)
+        ckRow(10, 'Bias aligned', biasOk ? biasFilter : biasFilter, biasOk, sig)
+        ckRow(11, 'Draw targets set', drwOk ? str.tostring(drawLvls.size()) : '—', drwOk, sig)
+        ckRow(12, 'In ' + sess2Name + ' session', sessOk ? 'yes' : '—', sessOk, sig)
+else if not na(ckTbl)
+    table.delete(ckTbl)
+    ckTbl := na
 //#endregion
