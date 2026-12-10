@@ -1300,7 +1300,7 @@ getExtraHTFs() =>
 manageExtraHTF(XBlock b) =>
     if b.show and not na(b.tf)
         int tfT = time(b.tf)
-        if tfT != b.lastT
+        if na(b.lastT) or tfT != b.lastT
             b.lastT := tfT
             b.cs.unshift(newHtfCandle())
             while b.cs.size() > b.count
