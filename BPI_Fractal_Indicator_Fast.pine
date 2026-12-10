@@ -477,12 +477,22 @@ type EarlyCisdRecord
     int   barIndex
 
 var array<HtfCandle>        htfCandles           = array.new<HtfCandle>()
-var array<HtfCandle>        htf2Candles          = array.new<HtfCandle>()
-var array<HtfCandle>        htf3Candles          = array.new<HtfCandle>()
-var array<HtfCandle>        htf4HCandles         = array.new<HtfCandle>()
-var array<HtfCandle>        htfDailyCandles      = array.new<HtfCandle>()
-var array<HtfCandle>        htf4Candles          = array.new<HtfCandle>()
-var array<HtfCandle>        htf5Candles          = array.new<HtfCandle>()
+// [BPI] one extra HTF block (HTF 2, HTF 3, 4H, Daily, HTF 4, HTF 5): candles, FVG drawings, info label and the
+// timeframe / visibility / count resolved from the inputs each bar. Kept in one array so the block routines are
+// compiled once and run in a loop instead of being expanded six times (TradingView compiled-size limit).
+type XBlock
+    array<HtfCandle> cs
+    array<box>       bxs
+    array<line>      lns
+    string           tf    = na
+    bool             show  = false
+    int              count = 0
+    label            lbl   = na
+    int              lastT = na
+var array<XBlock> xBlocks = array.new<XBlock>()
+if barstate.isfirst
+    for i = 0 to 5
+        xBlocks.push(XBlock.new(array.new<HtfCandle>(), array.new<box>(), array.new<line>()))
 // [BPI] HTF-block FVG drawings, one pair of arrays per block (rebuilt on the last bar)
 // [BPI CHECKLIST] HTF FVG zones drawn this bar (rebuilt with the strips on the last bar; used for the 'HTF FVG tap' check)
 var array<float>  ckFvgTop  = array.new<float>()
@@ -491,18 +501,6 @@ var array<bool>   ckFvgBull = array.new<bool>()
 var array<string> ckFvgTf   = array.new<string>()
 var array<box>  hfBoxes1  = array.new<box>()
 var array<line> hfLines1  = array.new<line>()
-var array<box>  hfBoxes2  = array.new<box>()
-var array<line> hfLines2  = array.new<line>()
-var array<box>  hfBoxes3  = array.new<box>()
-var array<line> hfLines3  = array.new<line>()
-var array<box>  hfBoxes4H = array.new<box>()
-var array<line> hfLines4H = array.new<line>()
-var array<box>  hfBoxesD  = array.new<box>()
-var array<line> hfLinesD  = array.new<line>()
-var array<box>  hfBoxes4  = array.new<box>()
-var array<line> hfLines4  = array.new<line>()
-var array<box>  hfBoxes5  = array.new<box>()
-var array<line> hfLines5  = array.new<line>()
 var array<line>             vLines               = array.new<line>()
 var array<line>             hLines               = array.new<line>()
 var array<line>             lLines               = array.new<line>()
@@ -529,12 +527,6 @@ var array<EarlyCisdRecord>   bearEarlyCisdRecords = array.new<EarlyCisdRecord>()
 var int                      htfOpenBar           = na
 var line                     htfOpenLn            = na
 var label                    htfInfoLbl           = na
-var label                    htf2InfoLbl          = na
-var label                    htf3InfoLbl          = na
-var label                    htf4HInfoLbl         = na
-var label                    htfDailyInfoLbl      = na
-var label                    htf4InfoLbl          = na
-var label                    htf5InfoLbl          = na
 var bool                     cisdBullFiredThisBar = false
 var bool                     cisdBearFiredThisBar = false
 var bool                     c3CloseBullThisBar   = false
@@ -1221,18 +1213,20 @@ drawBlockFvgs(array<HtfCandle> cs, array<box> bxs, array<line> lns, bool active,
                             lns.push(line.new(prev.midX, ce, cur.midX, ce, xloc = xloc.bar_index, color = hfCEColor, style = lineStyleFromStr(hfCEStyle), width = hfCEWidth))
 
 // [BPI] One extra HTF block (HTF 2/3/4/5, 4H, Daily): tags, candles, sweeps, EQ lines and the info label.
-// Returns the (re)used info label and the start column of the next block.
-drawExtraBlock(array<HtfCandle> cs, string tf, bool show, label infoLbl, int start, int blockGap, array<box> fvgBxs, array<line> fvgLns) =>
-    label lbl  = infoLbl
+// Updates the block's info label and returns the start column of the next block.
+drawExtraBlock(XBlock b, int start, int blockGap) =>
+    array<HtfCandle> cs = b.cs
+    string tf  = b.tf
+    label lbl  = b.lbl
     int   next = start
-    if show and not na(tf) and cs.size() > 0
+    bool  on   = b.show and not na(tf) and cs.size() > 0
+    if on
         tagExtraBlock(cs)
         int n = cs.size()
         for i = n - 1 to 0
             cs.get(i).draw(bar_index + start + candleSpacing * (n - 1 - i), tf)
         drawExtraSweeps(cs)
         extendExtraEq(cs)
-        drawBlockFvgs(cs, fvgBxs, fvgLns, hfShow or viShow, tf)
         float hi = extraInfoY(cs)
         int center = bar_index + start + int(candleSpacing * (n - 1) / 2)
         string txt = tfLabel(tf)
@@ -1246,12 +1240,12 @@ drawExtraBlock(array<HtfCandle> cs, string tf, bool show, label infoLbl, int sta
             label.set_text(lbl, txt)
             label.set_textcolor(lbl, htfInfoColor)
         next := start + (n - 1) * candleSpacing + 2 + blockGap * candleSpacing
-    else
-        drawBlockFvgs(cs, fvgBxs, fvgLns, false, tf)
-        if not na(lbl)
-            label.delete(lbl)
-            lbl := na
-    [lbl, next]
+    else if not na(lbl)
+        label.delete(lbl)
+        lbl := na
+    drawBlockFvgs(cs, b.bxs, b.lns, on and (hfShow or viShow), tf)
+    b.lbl := lbl
+    next
 
 newHtfCandle() =>
     HtfCandle.new(open, high, low, close, bar_index, bar_index,
@@ -1303,19 +1297,16 @@ getExtraHTFs() =>
             tf3 := na
     [tf2, tf3]
 
-manageExtraHTF(array<HtfCandle> candles, string tf, int maxCount) =>
-    if na(tf)
-        candles
-    else
-        int  tfT     = time(tf)
-        bool changed = tfT != tfT[1]
-        if changed
-            candles.unshift(newHtfCandle())
-            while candles.size() > maxCount
-                candles.pop().delete()
-        else if candles.size() > 0
-            candles.set(0, candles.first().update(high, low, close, bar_index))
-        candles
+manageExtraHTF(XBlock b) =>
+    if b.show and not na(b.tf)
+        int tfT = time(b.tf)
+        if tfT != b.lastT
+            b.lastT := tfT
+            b.cs.unshift(newHtfCandle())
+            while b.cs.size() > b.count
+                b.cs.pop().delete()
+        else if b.cs.size() > 0
+            b.cs.set(0, b.cs.first().update(high, low, close, bar_index))
 
 drawEarlyCisd(bool isBull, float level, int idx, int confirmBar) =>
     array<EarlyCisdRecord> target = isBull ? bullEarlyCisdRecords : bearEarlyCisdRecords
@@ -2309,18 +2300,19 @@ if show_smt and smt_pair1 != "" and htfCandles.size() > 0
 
 [htf2Tf, htf3Tf] = getExtraHTFs()
 
-if showHtf2
-    htf2Candles := manageExtraHTF(htf2Candles, htf2Tf, htf2CandleCount)
-if showHtf3
-    htf3Candles := manageExtraHTF(htf3Candles, htf3Tf, htf3CandleCount)
-if showHtfDaily
-    htfDailyCandles := manageExtraHTF(htfDailyCandles, "1D", htfDailyCandleCount)
-if showHtf4H
-    htf4HCandles := manageExtraHTF(htf4HCandles, "240", htf4HCandleCount)
-if showHtf4
-    htf4Candles := manageExtraHTF(htf4Candles, htf4TfIn, htf4CandleCount)
-if showHtf5
-    htf5Candles := manageExtraHTF(htf5Candles, htf5TfIn, htf5CandleCount)
+xbSet(int i, string tf, bool show, int count) =>
+    XBlock b = xBlocks.get(i)
+    b.tf    := tf
+    b.show  := show
+    b.count := count
+xbSet(0, htf2Tf,   showHtf2,     htf2CandleCount)
+xbSet(1, htf3Tf,   showHtf3,     htf3CandleCount)
+xbSet(2, "240",    showHtf4H,    htf4HCandleCount)
+xbSet(3, "1D",     showHtfDaily, htfDailyCandleCount)
+xbSet(4, htf4TfIn, showHtf4,     htf4CandleCount)
+xbSet(5, htf5TfIn, showHtf5,     htf5CandleCount)
+for b in xBlocks
+    manageExtraHTF(b)
 
 
 if showLH and htfCandles.size() > 0 and hLines.size() > 0
@@ -2779,7 +2771,9 @@ if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 
 
     // [BPI] extra blocks are placed left -> right from the smallest to the largest timeframe
     array<int> blkOrder = array.from(0, 1, 2, 3, 4, 5)
-    array<int> blkMins  = array.from(na(htf2Tf) ? 0 : tfMins(htf2Tf), na(htf3Tf) ? 0 : tfMins(htf3Tf), 240, 1440, tfMins(htf4TfIn), tfMins(htf5TfIn))
+    array<int> blkMins  = array.new<int>()
+    for b in xBlocks
+        blkMins.push(na(b.tf) ? 0 : tfMins(b.tf))
     for a = 0 to 4
         for b = a + 1 to 5
             if blkMins.get(blkOrder.get(b)) < blkMins.get(blkOrder.get(a))
@@ -2788,53 +2782,15 @@ if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 
                 blkOrder.set(b, tmp)
     int blkStart = nextBlockStart
     for k = 0 to 5
-        switch blkOrder.get(k)
-            0 =>
-                [l2, n2s] = drawExtraBlock(htf2Candles, htf2Tf, showHtf2, htf2InfoLbl, blkStart, blockGap, hfBoxes2, hfLines2)
-                htf2InfoLbl := l2
-                blkStart := n2s
-            1 =>
-                [l3, n3s] = drawExtraBlock(htf3Candles, htf3Tf, showHtf3, htf3InfoLbl, blkStart, blockGap, hfBoxes3, hfLines3)
-                htf3InfoLbl := l3
-                blkStart := n3s
-            2 =>
-                [l4h, n4hs] = drawExtraBlock(htf4HCandles, "240", showHtf4H, htf4HInfoLbl, blkStart, blockGap, hfBoxes4H, hfLines4H)
-                htf4HInfoLbl := l4h
-                blkStart := n4hs
-            3 =>
-                [ld, nds] = drawExtraBlock(htfDailyCandles, "1D", showHtfDaily, htfDailyInfoLbl, blkStart, blockGap, hfBoxesD, hfLinesD)
-                htfDailyInfoLbl := ld
-                blkStart := nds
-            4 =>
-                [l4, n4s] = drawExtraBlock(htf4Candles, htf4TfIn, showHtf4, htf4InfoLbl, blkStart, blockGap, hfBoxes4, hfLines4)
-                htf4InfoLbl := l4
-                blkStart := n4s
-            5 =>
-                [l5, n5s] = drawExtraBlock(htf5Candles, htf5TfIn, showHtf5, htf5InfoLbl, blkStart, blockGap, hfBoxes5, hfLines5)
-                htf5InfoLbl := l5
-                blkStart := n5s
+        blkStart := drawExtraBlock(xBlocks.get(blkOrder.get(k)), blkStart, blockGap)
 else
     if not na(htfInfoLbl)
         label.delete(htfInfoLbl)
         htfInfoLbl := na
-    if not na(htf2InfoLbl)
-        label.delete(htf2InfoLbl)
-        htf2InfoLbl := na
-    if not na(htf3InfoLbl)
-        label.delete(htf3InfoLbl)
-        htf3InfoLbl := na
-    if not na(htf4HInfoLbl)
-        label.delete(htf4HInfoLbl)
-        htf4HInfoLbl := na
-    if not na(htfDailyInfoLbl)
-        label.delete(htfDailyInfoLbl)
-        htfDailyInfoLbl := na
-    if not na(htf4InfoLbl)
-        label.delete(htf4InfoLbl)
-        htf4InfoLbl := na
-    if not na(htf5InfoLbl)
-        label.delete(htf5InfoLbl)
-        htf5InfoLbl := na
+    for b in xBlocks
+        if not na(b.lbl)
+            label.delete(b.lbl)
+            b.lbl := na
 
 tbl_row_count = 0
 tbl_row_count += tbl_show_bias   ? 1 : 0
