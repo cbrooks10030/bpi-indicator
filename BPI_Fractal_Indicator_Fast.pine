@@ -159,8 +159,6 @@ showStdDev  = input.bool(true, 'Enable Projections?', group = grpStdDev, inline 
 stdDevInput = input.string('-1,-1.5,-2,-2.5, -4, -4.5', '', group = grpStdDev, inline = 'stdb', active = showStdDev)
 stdDevCalc  = input.string('Wick', 'Method', options = ['Wick', 'Body'], group = grpStdDev, inline = 'stdb', active = showStdDev)
 stdDevColor = input.color(color.new(#2e2e2e, 0), '', group = grpStdDev, inline = 'stdc', active = showStdDev)
-stdDevStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpStdDev, inline = 'stdc', active = showStdDev)
-stdDevWidth = input.int(1, '', minval = 1, group = grpStdDev, inline = 'stdc', active = showStdDev)
 
 // [BPI R:R] Risk : Reward box drawn when a setup's CISD confirms (entry = CISD level, SL = C2 sweep extreme)
 grpRR        = 'Risk : Reward'
@@ -1774,7 +1772,8 @@ autoTf = switch modelType
     'Custom' => customHTF
     =>          autoHTF()
 
-validTf = modelType == 'Auto' ? isAutoValidTf(tfMins(curTfCode())) : tfMins(curTfCode()) <= tfMins(ltfCode())
+curTfMins = tfMins(curTfCode())
+validTf = modelType == 'Auto' ? isAutoValidTf(curTfMins) : curTfMins <= tfMins(ltfCode())
 
 // One request for everything the chart symbol needs on the HTF: model OHLC, PSP own candle ([1] = just-closed C2),
 // and the Draws pivots (confirmed closed HTF swings + their bar time). Fewer request.security calls = faster load.
@@ -3680,14 +3679,28 @@ if barstate.islast and ckShow
     else if sellLive
         cs := sellSetup
     bool   have  = not na(cs)
-    bool   bull  = have ? cs.isBull : true
+    bool   bull  = true
+    bool   c3Ok  = false
+    bool   cisdOk = false
+    bool   psp   = false
+    bool   smt   = false
+    bool   icOk  = false
+    string stg   = '—'
+    string swTf  = ''
+    string fvgTf = ''
+    if have
+        bull   := cs.isBull
+        c3Ok   := cs.phase == 1
+        cisdOk := cs.cisdConfirmed
+        psp    := str.contains(cs.c2Tag, 'PSP')
+        smt    := str.contains(cs.c2Tag, 'SMT')
+        icOk   := cs.icActive
+        stg    := c3Ok ? 'C3' : 'C' + str.tostring(cs.stage)
+        swTf   := ckSweepTf(bull)
+        fvgTf  := ckFvgTap(bull)
     color  sig   = bull ? ckBullColor : ckBearColor
     string side  = bull ? 'BULLISH' : 'BEARISH'
     bool   c2Ok  = have
-    bool   c3Ok  = have and cs.phase == 1
-    bool   cisdOk = have and cs.cisdConfirmed
-    string swTf  = have ? ckSweepTf(bull) : ''
-    string fvgTf = have ? ckFvgTap(bull) : ''
     int done = (c2Ok ? 1 : 0) + (c3Ok ? 1 : 0) + (cisdOk ? 1 : 0) + (swTf != '' ? 1 : 0) + (fvgTf != '' ? 1 : 0)
     int pct  = done * 20
     string hdr = not have ? 'NO SETUP' : (done == 5 ? 'A+  ' + (bull ? 'LONG' : 'SHORT') : side + '  ' + str.tostring(pct) + '%')
@@ -3695,15 +3708,10 @@ if barstate.islast and ckShow
     color hdrTx = have and done >= 3 ? ckHdrLiveTx : ckHdrText
     table.cell(ckTbl, 0, 0, (have ? (bull ? '▲  ' : '▼  ') : '') + hdr, text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_left)
     table.cell(ckTbl, 1, 0, have ? str.tostring(done) + '/5' : '', text_color = hdrTx, bgcolor = hdrBg, text_size = textSize(ckHdrSizeStr), text_halign = text.align_right)
-    ckRow(1, 'C2 closure', c2Ok ? side : '—', c2Ok, sig)
-    ckRow(2, 'Candle 3 in progress', have ? (c3Ok ? 'C3' : 'C' + str.tostring(cs.stage)) : '—', c3Ok, sig)
-    ckRow(3, 'CISD confirmed', cisdOk ? 'yes' : '—', cisdOk, sig)
-    ckRow(4, 'HTF sweep (1H/4H/6H)', swTf != '' ? swTf : '—', swTf != '', sig)
-    ckRow(5, 'HTF FVG tap (5m+)', fvgTf != '' ? fvgTf : '—', fvgTf != '', sig)
+    array<string> ckItem = array.from('C2 closure', 'Candle 3 in progress', 'CISD confirmed', 'HTF sweep (1H/4H/6H)', 'HTF FVG tap (5m+)')
+    array<string> ckStat = array.from(c2Ok ? side : '—', stg, cisdOk ? 'yes' : '—', swTf != '' ? swTf : '—', fvgTf != '' ? fvgTf : '—')
+    array<bool>   ckOk   = array.from(c2Ok, c3Ok, cisdOk, swTf != '', fvgTf != '')
     if ckShowConf
-        bool psp   = have and str.contains(cs.c2Tag, 'PSP')
-        bool smt   = have and str.contains(cs.c2Tag, 'SMT')
-        bool icOk  = have and cs.icActive
         bool biasOk = have and biasFilter == (bull ? 'Bullish' : 'Bearish')
         int drwOpen = 0
         for d in drawLvls
@@ -3714,12 +3722,11 @@ if barstate.islast and ckShow
         int conf = (psp ? 1 : 0) + (smt ? 1 : 0) + (icOk ? 1 : 0) + (biasOk ? 1 : 0) + (drwOk ? 1 : 0) + (sessOk ? 1 : 0)
         table.cell(ckTbl, 0, 6, 'Confluences', text_color = ckTextColor, bgcolor = ckConfBg, text_size = textSize(ckSizeStr), text_halign = text.align_left)
         table.cell(ckTbl, 1, 6, str.tostring(conf) + '/6', text_color = ckTextColor, bgcolor = ckConfBg, text_size = textSize(ckSizeStr), text_halign = text.align_right)
-        ckRow(7,  'C2 + PSP', psp ? 'yes' : '—', psp, sig)
-        ckRow(8,  'C2 + SMT', smt ? 'yes' : '—', smt, sig)
-        ckRow(9,  'IC-CISD active', icOk ? 'yes' : '—', icOk, sig)
-        ckRow(10, 'Bias aligned', biasOk ? biasFilter : biasFilter, biasOk, sig)
-        ckRow(11, 'Draw targets open', drwOk ? str.tostring(drwOpen) : '—', drwOk, sig)
-        ckRow(12, 'In ' + sess2Name + ' session', sessOk ? 'yes' : '—', sessOk, sig)
+        ckItem.concat(array.from('C2 + PSP', 'C2 + SMT', 'IC-CISD active', 'Bias aligned', 'Draw targets open', 'In ' + sess2Name + ' session'))
+        ckStat.concat(array.from(psp ? 'yes' : '—', smt ? 'yes' : '—', icOk ? 'yes' : '—', biasFilter, drwOk ? str.tostring(drwOpen) : '—', sessOk ? 'yes' : '—'))
+        ckOk.concat(array.from(psp, smt, icOk, biasOk, drwOk, sessOk))
+    for i = 0 to ckItem.size() - 1
+        ckRow(i < 5 ? i + 1 : i + 2, ckItem.get(i), ckStat.get(i), ckOk.get(i), sig)
 else if not na(ckTbl)
     table.delete(ckTbl)
     ckTbl := na
