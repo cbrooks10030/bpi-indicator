@@ -1772,8 +1772,7 @@ autoTf = switch modelType
     'Custom' => customHTF
     =>          autoHTF()
 
-curTfMins = tfMins(curTfCode())
-validTf = modelType == 'Auto' ? isAutoValidTf(curTfMins) : curTfMins <= tfMins(ltfCode())
+validTf = modelType == 'Auto' ? isAutoValidTf(tfMins(curTfCode())) : tfMins(curTfCode()) <= tfMins(ltfCode())
 
 // One request for everything the chart symbol needs on the HTF: model OHLC, PSP own candle ([1] = just-closed C2),
 // and the Draws pivots (confirmed closed HTF swings + their bar time). Fewer request.security calls = faster load.
@@ -3615,26 +3614,18 @@ ckUse6H      = input.bool(false, '6H', group = grpCk, inline = 'cktf')
 ckSwingLen   = input.int(3, 'Swing length', minval = 1, maxval = 10, group = grpCk, inline = 'cktf')
 ckShowConf   = input.bool(true, 'Show confluences', group = grpCk, tooltip = 'Extra rows: PSP / SMT on the C2, IC-CISD, bias alignment, active Draws targets and session time.')
 
-// one request per watched timeframe: previous candle H/L, current candle H/L, last confirmed swing H/L
+// one request per watched timeframe, returning the sweep flags directly: current candle below previous low / last confirmed swing low (bull) or above previous high / swing high (bear)
 ckReq(bool use, string tf) =>
-    request.security(syminfo.tickerid, use ? tf : timeframe.period, [high[1], low[1], high, low, ta.valuewhen(not na(ta.pivothigh(high, ckSwingLen, ckSwingLen)), high[ckSwingLen], 0), ta.valuewhen(not na(ta.pivotlow(low, ckSwingLen, ckSwingLen)), low[ckSwingLen], 0)], lookahead = barmerge.lookahead_on)
-[ck1pH, ck1pL, ck1cH, ck1cL, ck1sH, ck1sL] = ckReq(ckShow and ckUse1H, '60')
-[ck4pH, ck4pL, ck4cH, ck4cL, ck4sH, ck4sL] = ckReq(ckShow and ckUse4H, '240')
-[ck6pH, ck6pL, ck6cH, ck6cL, ck6sH, ck6sL] = ckReq(ckShow and ckUse6H, '360')
-
-ckSwept(bool bull, float pH, float pL, float cH, float cL, float sH, float sL) =>
-    bull ? (cL < pL or (not na(sL) and cL < sL)) : (cH > pH or (not na(sH) and cH > sH))
+    float sH = ta.valuewhen(not na(ta.pivothigh(high, ckSwingLen, ckSwingLen)), high[ckSwingLen], 0)
+    float sL = ta.valuewhen(not na(ta.pivotlow(low, ckSwingLen, ckSwingLen)), low[ckSwingLen], 0)
+    request.security(syminfo.tickerid, use ? tf : timeframe.period, [low < low[1] or (not na(sL) and low < sL), high > high[1] or (not na(sH) and high > sH)], lookahead = barmerge.lookahead_on)
+[ck1B, ck1S] = ckReq(ckShow and ckUse1H, '60')
+[ck4B, ck4S] = ckReq(ckShow and ckUse4H, '240')
+[ck6B, ck6S] = ckReq(ckShow and ckUse6H, '360')
 
 // which watched HTF is sweeping in the trade direction ('' = none)
 ckSweepTf(bool bull) =>
-    string r = ''
-    if ckUse1H and ckSwept(bull, ck1pH, ck1pL, ck1cH, ck1cL, ck1sH, ck1sL)
-        r := '1H'
-    else if ckUse4H and ckSwept(bull, ck4pH, ck4pL, ck4cH, ck4cL, ck4sH, ck4sL)
-        r := '4H'
-    else if ckUse6H and ckSwept(bull, ck6pH, ck6pL, ck6cH, ck6cL, ck6sH, ck6sL)
-        r := '6H'
-    r
+    ckUse1H and (bull ? ck1B : ck1S) ? '1H' : ckUse4H and (bull ? ck4B : ck4S) ? '4H' : ckUse6H and (bull ? ck6B : ck6S) ? '6H' : ''
 
 ckTfLabel(string tf) =>
     int sec = timeframe.in_seconds(tf)
