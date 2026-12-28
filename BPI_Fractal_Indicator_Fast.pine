@@ -58,7 +58,9 @@ tfFromLabel(string lbl) =>
     out
 htf4TfIn = tfFromLabel(htf4TfSel)
 htf5TfIn = tfFromLabel(htf5TfSel)
-candleOffsetIn = input.int(20, 'Offset', minval = 0, group = grpCandles)
+candleOffsetIn = input.int(20, 'Offset', minval = 0, group = grpCandles, inline = 'htfspace')
+candleSpacing  = input.int(3, 'Candle Space', minval = 2, maxval = 15, group = grpCandles, inline = 'htfspace', tooltip = 'Horizontal spacing (bars) between HTF candles in each block. 2 = touching, 3 = 1 bar gap (default).')
+htfBlockGap    = input.int(2, 'Block Space', minval = 1, maxval = 10, group = grpCandles, tooltip = 'Space between HTF timeframe blocks (in candle-spacing units). Default 2.')
 
 bullBody   = input.color(color.blue, 'Body', group = grpCandles, inline = 'body')
 bearBody   = input.color(color.black, group = grpCandles, inline = 'body')
@@ -319,7 +321,6 @@ tbl_show_smt     = input.bool(true, 'SMT?',     inline = 'tbl_rows', group = grp
 
 //#region [CONSTANTS AND STATE]
 
-candleSpacing = 3
 max_bars_back(open, 1000)
 max_bars_back(high, 1000)
 max_bars_back(low, 1000)
@@ -2763,9 +2764,8 @@ if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 
             label.delete(cur.smtLLbl)
             cur.smtLLbl := na
 
-    int blockGap = 2
     int htf1Right = candleOffset + (htfCandleCount - 1) * candleSpacing + 2
-    int nextBlockStart = htf1Right + blockGap * candleSpacing
+    int nextBlockStart = htf1Right + htfBlockGap * candleSpacing
 
     // [BPI] extra blocks are placed left -> right from the smallest to the largest timeframe
     array<int> blkOrder = array.from(0, 1, 2, 3, 4, 5)
@@ -2780,7 +2780,7 @@ if (barstate.islast or barstate.isrealtime) and validTf and htfCandles.size() > 
                 blkOrder.set(b, tmp)
     int blkStart = nextBlockStart
     for k = 0 to 5
-        blkStart := drawExtraBlock(xBlocks.get(blkOrder.get(k)), blkStart, blockGap)
+        blkStart := drawExtraBlock(xBlocks.get(blkOrder.get(k)), blkStart, htfBlockGap)
 else
     if not na(htfInfoLbl)
         label.delete(htfInfoLbl)
